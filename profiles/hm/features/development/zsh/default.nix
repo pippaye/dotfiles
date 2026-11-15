@@ -79,6 +79,7 @@
       cl = "claude";
       b = "bat";
       cs = "cheatsheet";
+      vpsprobe = "bash <(curl -Ls https://sh.cd)";
     };
     initContent = lib.concatStrings (
       [ (builtins.readFile ./init_content.sh) ]
