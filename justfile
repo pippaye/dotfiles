@@ -11,7 +11,7 @@ deploy-darwin:
     sudo darwin-rebuild switch
 
 deploy-brew:
-    brew bundle --file=infra/brew/Brewfile --zap
+    brew bundle --file=infra/brew/Brewfile
 
 
 update-flake:
