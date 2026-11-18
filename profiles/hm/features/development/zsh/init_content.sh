@@ -142,4 +142,336 @@ function gtc {
     fi
 }
 
+function xctl {
+    local action="${1:-status}"
+
+    # ============================================================
+    # Configuration
+    #
+    # Port priority:
+    #   HTTP:  XCTL_HTTP_PORT  > XCTL_PORT > 7890
+    #   SOCKS: XCTL_SOCKS_PORT > XCTL_PORT > 7890
+    # ============================================================
+
+    local host="${XCTL_HOST:-localhost}"
+
+    local http_port="${XCTL_HTTP_PORT:-${XCTL_PORT:-7890}}"
+    local socks_port="${XCTL_SOCKS_PORT:-${XCTL_PORT:-7890}}"
+
+    local http_proxy_url="http://${host}:${http_port}"
+    local socks_proxy_url="socks5h://${host}:${socks_port}"
+
+    # 默认绕过
+    local default_bypass="${XCTL_NO_PROXY:-localhost,127.0.0.1,::1}"
+    local extra_bypass="${XCTL_NO_PROXY_EXTRA:-}"
+    local bypass="${default_bypass}"
+
+    if [[ -n "${extra_bypass}" ]]; then
+        bypass="${bypass},${extra_bypass}"
+    fi
+
+    # ============================================================
+    # Environment proxy
+    # ============================================================
+
+    case "${action}" in
+        on)
+            local mode="${2:-${XCTL_MODE:-all}}"
+
+            # 切换前清理旧代理，避免模式残留
+            unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+            unset all_proxy ALL_PROXY
+            unset no_proxy NO_PROXY
+
+            case "${mode}" in
+                http)
+                    export http_proxy="${http_proxy_url}"
+                    export https_proxy="${http_proxy_url}"
+                    export HTTP_PROXY="${http_proxy_url}"
+                    export HTTPS_PROXY="${http_proxy_url}"
+
+                    echo "proxy on: HTTP"
+                    echo "  http:   ${http_proxy_url}"
+                    ;;
+
+                socks)
+                    export all_proxy="${socks_proxy_url}"
+                    export ALL_PROXY="${socks_proxy_url}"
+
+                    echo "proxy on: SOCKS5"
+                    echo "  socks5: ${socks_proxy_url}"
+                    ;;
+
+                all)
+                    export http_proxy="${http_proxy_url}"
+                    export https_proxy="${http_proxy_url}"
+                    export HTTP_PROXY="${http_proxy_url}"
+                    export HTTPS_PROXY="${http_proxy_url}"
+
+                    export all_proxy="${socks_proxy_url}"
+                    export ALL_PROXY="${socks_proxy_url}"
+
+                    echo "proxy on: HTTP + SOCKS5"
+                    echo "  http:   ${http_proxy_url}"
+                    echo "  socks5: ${socks_proxy_url}"
+                    ;;
+
+                *)
+                    echo "unknown proxy mode: ${mode}"
+                    echo "usage: xctl on [http|socks|all]"
+                    return 1
+                    ;;
+            esac
+
+            export no_proxy="${bypass}"
+            export NO_PROXY="${bypass}"
+
+            echo "  bypass: ${bypass}"
+            ;;
+
+        off)
+            unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+            unset all_proxy ALL_PROXY
+            unset no_proxy NO_PROXY
+
+            echo "proxy off"
+            ;;
+
+        status)
+            if [[ -n "${http_proxy:-}" ]] ||
+               [[ -n "${https_proxy:-}" ]] ||
+               [[ -n "${all_proxy:-}" ]]; then
+                echo "proxy: ON"
+            else
+                echo "proxy: OFF"
+            fi
+
+            echo
+            echo "current:"
+            echo "  http:   ${http_proxy:-<unset>}"
+            echo "  https:  ${https_proxy:-<unset>}"
+            echo "  socks5: ${all_proxy:-<unset>}"
+            echo "  bypass: ${no_proxy:-<unset>}"
+
+            echo
+            echo "config:"
+            echo "  mode:         ${XCTL_MODE:-all}"
+            echo "  host:         ${host}"
+            echo "  port:         ${XCTL_PORT:-7890}"
+            echo "  http port:    ${http_port}"
+            echo "  socks port:   ${socks_port}"
+            echo "  no_proxy:     ${default_bypass}"
+            echo "  extra bypass: ${extra_bypass:-<empty>}"
+            ;;
+
+        # ========================================================
+        # Git proxy
+        #
+        # HTTPS remote:
+        #   http_proxy / https_proxy
+        #
+        # SSH remote:
+        #   GIT_SSH_COMMAND
+        #
+        # 不修改 ~/.gitconfig
+        # 不修改 ~/.ssh/config
+        # ========================================================
+
+        git)
+            local git_action="${2:-status}"
+            local git_mode="${3:-${XCTL_GIT_MODE:-all}}"
+
+            case "${git_action}" in
+                on)
+                    # 第一次启用时保存用户原来的 git alias
+                    if [[ "${XCTL_GIT_ALIAS_SAVED:-0}" != "1" ]]; then
+                        XCTL_GIT_ALIAS_BACKUP="$(alias git 2>/dev/null || true)"
+                        XCTL_GIT_ALIAS_SAVED=1
+                    fi
+
+                    # 移除当前 git alias
+                    unalias git 2>/dev/null || true
+
+                    case "${git_mode}" in
+                        http)
+                            alias git="env \
+http_proxy='${http_proxy_url}' \
+https_proxy='${http_proxy_url}' \
+HTTP_PROXY='${http_proxy_url}' \
+HTTPS_PROXY='${http_proxy_url}' \
+no_proxy='${bypass}' \
+NO_PROXY='${bypass}' \
+git"
+
+                            XCTL_GIT_ACTIVE_MODE="http"
+
+                            echo "git proxy on: HTTP"
+                            echo "  http:   ${http_proxy_url}"
+                            echo "  bypass: ${bypass}"
+                            ;;
+
+                        socks)
+                            alias git="env \
+GIT_SSH_COMMAND='ssh -o ProxyCommand=\"nc -x ${host}:${socks_port} -X 5 %h %p\"' \
+git"
+
+                            XCTL_GIT_ACTIVE_MODE="socks"
+
+                            echo "git proxy on: SOCKS5"
+                            echo "  socks5: ${host}:${socks_port}"
+                            ;;
+
+                        all)
+                            alias git="env \
+http_proxy='${http_proxy_url}' \
+https_proxy='${http_proxy_url}' \
+HTTP_PROXY='${http_proxy_url}' \
+HTTPS_PROXY='${http_proxy_url}' \
+no_proxy='${bypass}' \
+NO_PROXY='${bypass}' \
+GIT_SSH_COMMAND='ssh -o ProxyCommand=\"nc -x ${host}:${socks_port} -X 5 %h %p\"' \
+git"
+
+                            XCTL_GIT_ACTIVE_MODE="all"
+
+                            echo "git proxy on: HTTP + SOCKS5"
+                            echo "  http:   ${http_proxy_url}"
+                            echo "  socks5: ${host}:${socks_port}"
+                            echo "  bypass: ${bypass}"
+                            ;;
+
+                        *)
+                            echo "unknown git proxy mode: ${git_mode}"
+                            echo "usage: xctl git on [http|socks|all]"
+                            return 1
+                            ;;
+                    esac
+                    ;;
+
+                off)
+                    unalias git 2>/dev/null || true
+
+                    # 恢复启用 xctl 前用户自己的 git alias
+                    if [[ -n "${XCTL_GIT_ALIAS_BACKUP:-}" ]]; then
+                        eval "${XCTL_GIT_ALIAS_BACKUP}"
+                    fi
+
+                    unset XCTL_GIT_ACTIVE_MODE
+                    unset XCTL_GIT_ALIAS_BACKUP
+                    unset XCTL_GIT_ALIAS_SAVED
+
+                    echo "git proxy off"
+                    ;;
+
+                status)
+                    if [[ -n "${XCTL_GIT_ACTIVE_MODE:-}" ]]; then
+                        echo "git proxy: ON"
+                        echo "  mode: ${XCTL_GIT_ACTIVE_MODE}"
+
+                        case "${XCTL_GIT_ACTIVE_MODE}" in
+                            http)
+                                echo "  http:   ${http_proxy_url}"
+                                echo "  bypass: ${bypass}"
+                                ;;
+
+                            socks)
+                                echo "  socks5: ${host}:${socks_port}"
+                                ;;
+
+                            all)
+                                echo "  http:   ${http_proxy_url}"
+                                echo "  socks5: ${host}:${socks_port}"
+                                echo "  bypass: ${bypass}"
+                                ;;
+                        esac
+
+                        echo
+                        echo "alias:"
+                        alias git 2>/dev/null
+                    else
+                        echo "git proxy: OFF"
+
+                        if alias git >/dev/null 2>&1; then
+                            echo
+                            echo "existing git alias:"
+                            alias git
+                        fi
+                    fi
+
+                    echo
+                    echo "config:"
+                    echo "  mode:       ${XCTL_GIT_MODE:-all}"
+                    echo "  host:       ${host}"
+                    echo "  http port:  ${http_port}"
+                    echo "  socks port: ${socks_port}"
+                    ;;
+
+                *)
+                    echo "usage:"
+                    echo "  xctl git on [http|socks|all]"
+                    echo "  xctl git off"
+                    echo "  xctl git status"
+                    return 1
+                    ;;
+            esac
+            ;;
+
+        # ========================================================
+        # Help
+        # ========================================================
+
+        help|-h|--help)
+            cat <<'EOF'
+usage:
+
+  Environment proxy:
+    xctl on
+    xctl on http
+    xctl on socks
+    xctl on all
+    xctl off
+    xctl status
+
+  Git proxy:
+    xctl git on
+    xctl git on http
+    xctl git on socks
+    xctl git on all
+    xctl git off
+    xctl git status
+
+Environment variables:
+
+    XCTL_HOST
+
+    XCTL_PORT
+    XCTL_HTTP_PORT
+    XCTL_SOCKS_PORT
+
+    XCTL_MODE
+    XCTL_GIT_MODE
+
+    XCTL_NO_PROXY
+    XCTL_NO_PROXY_EXTRA
+
+Port priority:
+
+    XCTL_HTTP_PORT  > XCTL_PORT > 7890
+    XCTL_SOCKS_PORT > XCTL_PORT > 7890
+
+Default mode:
+
+    xctl on     == xctl on all
+    xctl git on == xctl git on all
+EOF
+            ;;
+
+        *)
+            echo "unknown command: ${action}"
+            echo "run: xctl help"
+            return 1
+            ;;
+    esac
+}
+
 [[ -f ~/.zshrc.local ]] && source ~/.zshrc.local
