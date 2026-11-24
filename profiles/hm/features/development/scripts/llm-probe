@@ -1,0 +1,1349 @@
+#!/usr/bin/env python3
+"""Debug LLM HTTP APIs and reproduce their requests with system curl."""
+
+import argparse
+import base64
+import json
+import math
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import quote, urlencode, urlsplit
+
+OPENAI_CHAT = "openai-chat"
+RESPONSES = "openai-responses"
+GEMINI = "gemini-native"
+ANTHROPIC = "anthropic-messages"
+FORMATS = (OPENAI_CHAT, RESPONSES, GEMINI, ANTHROPIC)
+BODY_LIMIT = 20 * 1024 * 1024
+INLINE_LIMIT = 4096
+TOOL_PRESETS = {
+    "weather": [{
+        "name": "get_weather", "description": "查询指定城市的天气",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string"}},
+                       "required": ["city"]},
+    }],
+}
+HEADER_NAME = re.compile(r"[!#$%&'*+.\^_`|~0-9A-Za-z-]+\Z")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+STATUS_LINE = re.compile(rb"HTTP/\d(?:\.\d)?\s+([0-9]{3})(?:\s|$)")
+TERMINAL_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+class ConfigError(Exception):
+    pass
+
+
+class ProbeError(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def safe_terminal(value):
+    return TERMINAL_CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", str(value))
+
+
+def diag(message):
+    print(safe_terminal(message), file=sys.stderr, flush=True)
+
+
+def prompt(message):
+    print(message, end="", file=sys.stderr, flush=True)
+    return input()
+
+
+def emit(text, end="\n"):
+    print(safe_terminal(text), end=end, flush=True)
+
+
+def emit_raw(data):
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def arr(value):
+    return value if isinstance(value, list) else []
+
+
+def string(value):
+    return value if isinstance(value, str) else ""
+
+
+def strict_json(data):
+    def bad_constant(value):
+        raise ValueError(f"invalid JSON constant: {value}")
+
+    return json.loads(data, parse_constant=bad_constant)
+
+
+def compact_json(value):
+    # ASCII serialization also makes inline payloads portable across shell locales.
+    return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def read_bytes(path, limit=BODY_LIMIT):
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read {path!r}: {exc}") from exc
+    if len(data) > limit:
+        raise ConfigError(f"file is larger than {limit} bytes: {path!r}")
+    return data
+
+
+def config_json(data, label):
+    try:
+        return strict_json(data)
+    except (ValueError, RecursionError) as exc:
+        raise ConfigError(f"invalid JSON in {label}: {exc}") from exc
+
+
+def validate_base(value):
+    if not value or re.search(r"[\s\x00-\x1f\x7f?#\\]", value):
+        raise ConfigError("Base URL must be an http(s) API root without whitespace, query or fragment")
+    try:
+        url = urlsplit(value)
+        if (url.scheme not in {"http", "https"} or not url.hostname or url.username is not None
+                or url.password is not None or url.port == 0):
+            raise ValueError
+    except ValueError as exc:
+        raise ConfigError("invalid Base URL (expected an http(s) API root without credentials)") from exc
+    if re.search(r"/(?:models(?:/[^/]+)?|chat/completions|responses|messages)/?$", url.path):
+        raise ConfigError("Base URL must not include the API endpoint; keep the version path")
+    return value.rstrip("/")
+
+
+def get_base(value, tty):
+    if value is not None:
+        return validate_base(value)
+    if not tty:
+        raise ConfigError("--base-url is required when stdin is not a terminal")
+    while True:
+        try:
+            value = prompt("Base URL: ").strip()
+        except EOFError as exc:
+            raise Cancelled from exc
+        try:
+            return validate_base(value)
+        except ConfigError as exc:
+            diag(exc)
+
+
+def valid_header_value(value):
+    return not any(ord(char) < 32 and char != "\t" or ord(char) == 127 for char in value)
+
+
+@dataclass(frozen=True)
+class Header:
+    name: str
+    value: str
+    env: str = ""
+    prefix: str = ""
+
+    def wire(self):
+        # curl's semicolon syntax explicitly sends empty-valued headers.
+        value = self.prefix + self.value
+        return f"{self.name}: {value}" if value else f"{self.name};"
+
+
+def prompt_api_key():
+    # Use cbreak mode so each character can be masked and Ctrl-D cancels immediately.
+    try:
+        import termios
+        import tty
+    except ImportError as exc:
+        raise ConfigError("masked key input requires a POSIX terminal; use LLM_API_KEY instead") from exc
+
+    fd = sys.stdin.fileno()
+    original = termios.tcgetattr(fd)
+    chars = []
+    try:
+        tty.setcbreak(fd)
+        print("API key: ", end="", file=sys.stderr, flush=True)
+        while True:
+            char = sys.stdin.read(1)
+            if char in ("", "\x04"):
+                raise EOFError
+            if char == "\x03":
+                raise KeyboardInterrupt
+            if char in ("\n", "\r"):
+                return "".join(chars)
+            if char in ("\b", "\x7f", "\x15"):
+                count = len(chars) if char == "\x15" else min(1, len(chars))
+                if count:
+                    del chars[-count:]
+                    print("\b \b" * count, end="", file=sys.stderr, flush=True)
+            elif char.isprintable():
+                chars.append(char)
+                print("*", end="", file=sys.stderr, flush=True)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, original)
+        print(file=sys.stderr, flush=True)
+
+
+def get_headers(args, tty):
+    reserved = {"authorization", "x-goog-api-key", "x-api-key", "content-type", "anthropic-version"}
+    headers = []
+    for options, separator in ((args.header, ":"), (args.header_env, "=")):
+        for option in options:
+            name, sep, value = option.partition(separator)
+            if not sep or not HEADER_NAME.fullmatch(name) or name.lower() in reserved:
+                raise ConfigError("invalid or reserved header name (use --api-key for API authentication)")
+            env = ""
+            if separator == "=":
+                env = value
+                if not ENV_NAME.fullmatch(env) or not os.environ.get(env):
+                    raise ConfigError(f"missing or invalid environment variable for header {name}")
+                value = os.environ[env]
+            else:
+                value = value.lstrip(" \t")
+            if not valid_header_value(value):
+                raise ConfigError(f"invalid value for header {name}")
+            headers.append(Header(name, value, env))
+    if args.no_auth:
+        return None, tuple(headers)
+    key = args.api_key if args.api_key is not None else os.environ.get("LLM_API_KEY", "")
+    if args.prompt_key or (tty and args.api_key is None and not key.strip()):
+        if not tty:
+            raise ConfigError("--prompt-key requires an interactive terminal")
+        while True:
+            try:
+                key = prompt_api_key()
+            except EOFError as exc:
+                raise Cancelled from exc
+            if key.strip() and valid_header_value(key):
+                break
+            diag("Missing or invalid API key; try again (Ctrl-D to cancel)")
+    if not key.strip() or not valid_header_value(key):
+        raise ConfigError("missing or invalid API key; set LLM_API_KEY, --prompt-key, --api-key or --no-auth")
+    return key, tuple(headers)
+
+
+@dataclass(frozen=True)
+class Image:
+    mime: str
+    data: str
+
+    def data_url(self):
+        return f"data:{self.mime};base64,{self.data}"
+
+
+def load_image(path):
+    data = read_bytes(path, BODY_LIMIT * 3 // 4)
+    if data.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif data.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime = "image/png"
+    elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        mime = "image/webp"
+    else:
+        raise ConfigError(f"unsupported image format: {path!r} (expected JPEG, PNG or WebP)")
+    return Image(mime, base64.b64encode(data).decode("ascii"))
+
+
+def get_tools(args):
+    if args.tool_preset:
+        return TOOL_PRESETS[args.tool_preset]
+    if args.tools_file is not None:
+        tools = config_json(read_bytes(args.tools_file), "--tools-file")
+    elif args.tools_json is not None:
+        tools = config_json(args.tools_json, "--tools-json")
+    else:
+        return []
+    if not isinstance(tools, list) or not tools:
+        raise ConfigError("tool declarations must be a nonempty JSON array")
+    result, seen = [], set()
+    for item in tools:
+        name = obj(item).get("name")
+        description = obj(item).get("description")
+        schema = obj(item).get("parameters")
+        if not isinstance(name, str) or not name.strip() or not isinstance(description, str):
+            raise ConfigError("each tool needs a nonempty name and a string description")
+        if name in seen or obj(schema).get("type") != "object":
+            raise ConfigError(f"duplicate tool name or non-object parameters schema: {name!r}")
+        seen.add(name)
+        result.append({"name": name, "description": description, "parameters": schema})
+    return result
+
+
+@dataclass(frozen=True)
+class Message:
+    text: str
+    images: tuple = ()
+    role: str = "user"
+
+
+class Adapter:
+    def __init__(self, name):
+        self.name = name
+
+    def headers(self, key):
+        headers = []
+        if key is not None:
+            if self.name == ANTHROPIC:
+                headers.append(Header("x-api-key", key, "LLM_API_KEY"))
+            elif self.name == GEMINI:
+                headers.append(Header("x-goog-api-key", key, "LLM_API_KEY"))
+            else:
+                headers.append(Header("Authorization", key, "LLM_API_KEY", "Bearer "))
+        if self.name == ANTHROPIC:
+            headers.append(Header("anthropic-version", "2023-06-01"))
+        return tuple(headers)
+
+    def endpoint(self, model, streaming):
+        if self.name == GEMINI:
+            model = model.removeprefix("models/")
+            if not model or model in {".", ".."}:
+                raise ConfigError("invalid Gemini model ID")
+            action = "streamGenerateContent?alt=sse" if streaming else "generateContent"
+            return f"/models/{quote(model, safe='')}:{action}"
+        return {OPENAI_CHAT: "/chat/completions", RESPONSES: "/responses",
+                ANTHROPIC: "/messages"}[self.name]
+
+    def payload(self, model, history, system, tools, streaming, effort=None):
+        if self.name == OPENAI_CHAT:
+            messages = [{"role": "system", "content": system}] if system is not None else []
+            for msg in history:
+                content = msg.text
+                if msg.images:
+                    content = [{"type": "text", "text": msg.text}]
+                    content += [{"type": "image_url", "image_url": {"url": im.data_url()}} for im in msg.images]
+                messages.append({"role": msg.role, "content": content})
+            body = {"model": model, "messages": messages}
+            if tools:
+                body["tools"] = [{"type": "function", "function": tool} for tool in tools]
+        elif self.name == RESPONSES:
+            messages = []
+            for msg in history:
+                content = msg.text
+                if msg.images:
+                    content = [{"type": "input_text", "text": msg.text}]
+                    content += [{"type": "input_image", "image_url": im.data_url(), "detail": "auto"}
+                                for im in msg.images]
+                messages.append({"role": msg.role, "content": content})
+            body = {"model": model, "input": messages}
+            if system is not None:
+                body["instructions"] = system
+            if tools:
+                body["tools"] = [{"type": "function", **tool} for tool in tools]
+        elif self.name == GEMINI:
+            messages = []
+            for msg in history:
+                parts = [{"text": msg.text}]
+                parts += [{"inlineData": {"mimeType": im.mime, "data": im.data}} for im in msg.images]
+                messages.append({"role": "model" if msg.role == "assistant" else "user", "parts": parts})
+            body = {"contents": messages}
+            if system is not None:
+                body["systemInstruction"] = {"parts": [{"text": system}]}
+            if tools:
+                body["tools"] = [{"functionDeclarations": [
+                    {"name": t["name"], "description": t["description"],
+                     "parametersJsonSchema": t["parameters"]} for t in tools
+                ]}]
+        else:
+            messages = []
+            for msg in history:
+                content = [{"type": "text", "text": msg.text}]
+                content += [{"type": "image", "source": {"type": "base64", "media_type": im.mime,
+                                                          "data": im.data}} for im in msg.images]
+                messages.append({"role": msg.role, "content": content})
+            body = {"model": model, "max_tokens": 1024, "messages": messages}
+            if system is not None:
+                body["system"] = system
+            if tools:
+                body["tools"] = [{"name": t["name"], "description": t["description"],
+                                  "input_schema": t["parameters"]} for t in tools]
+        if effort is not None:
+            if self.name == OPENAI_CHAT:
+                body["reasoning_effort"] = effort
+            elif self.name == RESPONSES:
+                body["reasoning"] = {"effort": effort}
+            elif self.name == GEMINI:
+                body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": effort.upper()}}
+            else:
+                body["thinking"] = {"type": "adaptive"}
+                body["output_config"] = {"effort": effort}
+        if streaming and self.name != GEMINI:
+            body["stream"] = True
+        return compact_json(body).encode("ascii")
+
+
+@dataclass(frozen=True)
+class Request:
+    url: str
+    timeout: float
+    headers: tuple
+    body: object = None
+    stream: bool = False
+    export_file: bool = False
+
+    def curl_args(self):
+        # -q must be the first option, to keep users' .curlrc out of the request.
+        args = ["-q", "--globoff", "--proto", "=http,https", "--silent", "--show-error",
+                "--max-time", str(self.timeout), "--request", "POST" if self.body is not None else "GET"]
+        if self.stream:
+            args.append("--no-buffer")
+        if self.headers:
+            args.extend(("--header", "@-"))
+        return args
+
+    def show(self):
+        # Render the HTTP request, not the internal curl instrumentation.
+        lines = ["curl " + shlex.quote(self.url)]
+        if any(char in self.url for char in "{}[]"):
+            lines.append("--globoff")  # Shell quoting alone doesn't disable curl URL globbing.
+        if self.stream:
+            lines.append("-N")
+        if self.timeout != 30.0:
+            lines.append(f"--max-time {self.timeout}")
+        for header in self.headers:
+            lines.append("-H " + shlex.quote(header.wire()))
+        if self.body is not None:
+            body = self.body
+            if self.export_file or len(body) > INLINE_LIMIT:
+                with tempfile.NamedTemporaryFile(prefix="llm-probe-", suffix=".json", delete=False) as handle:
+                    handle.write(body)
+                body_arg = "@" + os.path.abspath(handle.name)
+            else:
+                body_arg = body.decode("utf-8")
+            lines.append("--data-binary " + shlex.quote(body_arg))
+        print((" " + chr(92) + "\n  ").join(lines), file=sys.stderr, flush=True)
+
+
+@dataclass
+class HttpResult:
+    status: int
+    headers: dict
+    data: bytes
+    stream: object = None
+
+
+def read_http_headers(pipe):
+    while True:
+        line = pipe.readline(65537)
+        if not line:
+            return 0, {}
+        match = STATUS_LINE.match(line)
+        if match is None:
+            raise ProbeError("curl returned an invalid HTTP status line")
+        status = int(match[1])
+        headers = {}
+        while True:
+            line = pipe.readline(65537)
+            if line in (b"\r\n", b"\n", b""):
+                break
+            if len(line) > 65536:
+                raise ProbeError("HTTP response header line is too large")
+            name, sep, value = line.decode("iso-8859-1").partition(":")
+            if sep:
+                headers[name.lower()] = value.strip()
+        if not (100 <= status < 200 and status != 101):
+            return status, headers
+
+
+class Curl:
+    def __init__(self, binary, raw, secrets_to_hide):
+        self.binary = binary
+        self.raw = raw
+        self.secrets = sorted(set(secrets_to_hide), key=len, reverse=True)
+
+    def redact(self, text):
+        for value in self.secrets:
+            if value:
+                text = text.replace(value, "[REDACTED]")
+        return text
+
+    def run(self, request, stream_factory=None, attempted=None):
+        argv = [self.binary, *request.curl_args(), "--include", "--suppress-connect-headers"]
+        with tempfile.TemporaryDirectory(prefix="llm-probe-wire-") as directory, tempfile.TemporaryFile() as errors:
+            header_path = Path(directory) / "headers"
+            header_path.write_bytes("".join(h.wire() + "\n" for h in request.headers).encode("utf-8"))
+            if request.body is not None:
+                body_path = Path(directory) / "body.json"
+                body_path.write_bytes(request.body)
+                argv.extend(("--data-binary", "@" + str(body_path)))
+            argv.extend(("--url", request.url))
+            start = time.monotonic()
+            with header_path.open("rb") as headers_in:
+                proc = subprocess.Popen(argv, stdin=headers_in, stdout=subprocess.PIPE, stderr=errors)
+                if attempted:
+                    attempted(request)
+                status, headers = 0, {}
+                data = bytearray()
+                parse_error = None
+                stream = None
+                try:
+                    status, headers = read_http_headers(proc.stdout)
+                    is_sse = headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/event-stream"
+                    if request.stream and 200 <= status < 300 and is_sse:
+                        stream = stream_factory()
+                    while True:
+                        chunk = proc.stdout.read1(65536)
+                        if not chunk:
+                            break
+                        if self.raw:
+                            emit_raw(chunk)
+                        if stream is not None:
+                            if parse_error is None:
+                                try:
+                                    stream.feed(chunk)
+                                except ProbeError as exc:
+                                    parse_error = exc
+                        else:
+                            data.extend(chunk)
+                    code = proc.wait()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                    proc.stdout.close()
+                    elapsed = time.monotonic() - start
+                    details = [f"{request.url} — HTTP {status or '—'} · {elapsed:.2f}s"]
+                    for name in ("request-id", "x-request-id", "x-goog-request-id", "retry-after"):
+                        if name in headers:
+                            details.append(f"{name}: {self.redact(headers[name])}")
+                    diag(" · ".join(details))
+                if code:
+                    errors.seek(0)
+                    detail = self.redact(errors.read(8192).decode("utf-8", "replace").strip())
+                    category = ("request timed out" if code == 28 else "DNS/connection error" if code in {5, 6, 7}
+                                else "TLS error" if code in {35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 82, 83, 90, 91}
+                                else "incomplete transfer" if code in {18, 52, 55, 56, 92} else "curl transfer failed")
+                    raise ProbeError(f"{category} (curl {code})" + (f": {detail}" if detail else ""))
+                if parse_error is not None:
+                    raise parse_error
+                return HttpResult(status, headers, bytes(data), stream)
+
+    def http_error(self, response):
+        status = response.status
+        category = {401: "authentication failed", 403: "access denied", 404: "path or model not found",
+                    429: "rate limited"}.get(status, "HTTP error")
+        detail = ""
+        try:
+            detail = error_message(obj(strict_json(response.data)).get("error"))
+        except (ValueError, RecursionError):
+            pass
+        return ProbeError(f"{category} (HTTP {status})" + (": " + self.redact(detail)[:1200] if detail else ""))
+
+
+def error_message(value):
+    return string(obj(value).get("message")) or string(value) or string(obj(value).get("type"))
+
+
+def response_json(response):
+    try:
+        return strict_json(response.data)
+    except (ValueError, RecursionError) as exc:
+        raise ProbeError("response body is not valid JSON (use --raw to inspect it)") from exc
+
+
+@dataclass
+class ToolCall:
+    name: str = ""
+    id: str = ""
+    arguments: object = None
+
+    def parse_arguments(self):
+        try:
+            value = strict_json(self.arguments) if isinstance(self.arguments, str) else self.arguments
+        except (ValueError, RecursionError) as exc:
+            raise ProbeError("tool call has invalid JSON arguments") from exc
+        if not isinstance(value, dict):
+            raise ProbeError("tool call arguments must be a JSON object")
+        return value
+
+
+def gemini_parts(payload):
+    candidates = arr(payload.get("candidates"))
+    candidate = obj(candidates[0]) if candidates else {}
+    blocked = string(obj(payload.get("promptFeedback")).get("blockReason"))
+    finish = string(candidate.get("finishReason"))
+    if blocked and blocked != "BLOCK_REASON_UNSPECIFIED":
+        raise ProbeError(f"Gemini blocked the prompt: {blocked}")
+    if finish not in {"", "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS"}:
+        raise ProbeError(f"Gemini stopped without a usable response: {finish}")
+    return arr(obj(candidate.get("content")).get("parts")), finish in {"STOP", "MAX_TOKENS"}
+
+
+def function_call(value, id_field="id", args_field="arguments"):
+    # Gemini omits args for calls to functions that take no arguments.
+    arguments = value.get(args_field, {} if args_field == "args" else None)
+    return ToolCall(string(value.get("name")), string(value.get(id_field)), arguments)
+
+
+def parse_reply(name, payload):
+    texts, calls = [], []
+    if name == OPENAI_CHAT:
+        choices = arr(payload.get("choices"))
+        message = obj(obj(choices[0]).get("message")) if choices else {}
+        content = message.get("content")
+        if isinstance(content, str):
+            texts.append(content)
+        else:
+            texts.extend(string(obj(part).get("text")) for part in arr(content) if obj(part).get("type") == "text")
+        for value in arr(message.get("tool_calls")):
+            call = function_call(obj(obj(value).get("function")))
+            call.id = string(obj(value).get("id"))
+            calls.append(call)
+    elif name == RESPONSES:
+        if payload.get("status") in ("failed", "incomplete", "cancelled"):
+            raise ProbeError(f"Responses status: {payload['status']}")
+        for value in arr(payload.get("output")):
+            value = obj(value)
+            if value.get("type") == "message" and value.get("role") == "assistant":
+                texts.extend(string(obj(p).get("text")) for p in arr(value.get("content"))
+                             if obj(p).get("type") == "output_text")
+            elif value.get("type") == "function_call":
+                calls.append(function_call(value, "call_id"))
+    elif name == GEMINI:
+        parts, _ = gemini_parts(payload)
+        for part in map(obj, parts):
+            if not part.get("thought"):
+                texts.append(string(part.get("text")))
+            if "functionCall" in part:
+                calls.append(function_call(obj(part["functionCall"]), args_field="args"))
+    else:
+        for part in map(obj, arr(payload.get("content"))):
+            if part.get("type") == "text":
+                texts.append(string(part.get("text")))
+            elif part.get("type") == "tool_use":
+                calls.append(function_call(part, args_field="input"))
+    return "".join(texts), calls
+
+
+class EventStream:
+    """Parse SSE framing independently of curl's read boundaries and API format."""
+
+    LINE_END = re.compile(rb"\r\n?|\n")
+
+    def __init__(self, name, emit_text, redact, custom=False):
+        self.name = name
+        self.emit_text = emit_text
+        self.redact = redact
+        self.custom = custom
+        self.buffer = b""
+        self.skip_lf = False
+        self.first_line = True
+        self.event = ""
+        self.fields = []
+        self.field_size = 0
+        self.ended = False
+        self.texts = []
+        self.calls = {}
+        self.gemini_calls = []
+
+    def feed(self, chunk):
+        if self.skip_lf and chunk.startswith(b"\n"):
+            chunk = chunk[1:]
+        self.skip_lf = False
+        data = self.buffer + chunk
+        offset = 0
+        for match in self.LINE_END.finditer(data):
+            self.line(data[offset:match.start()])
+            offset = match.end()
+        self.skip_lf = offset == len(data) and data.endswith(b"\r")
+        self.buffer = data[offset:]
+        if len(self.buffer) > BODY_LIMIT:
+            raise ProbeError("SSE line is too large")
+
+    def line(self, line):
+        if self.first_line:
+            line = line.removeprefix(b"\xef\xbb\xbf")
+            self.first_line = False
+        if not line:
+            if self.fields:
+                self.handle(self.event, b"\n".join(self.fields))
+            self.fields, self.event, self.field_size = [], "", 0
+            return
+        name, sep, value = line.partition(b":")
+        if sep and value.startswith(b" "):
+            value = value[1:]
+        if name == b"event":
+            self.event = value.decode("utf-8", "replace")
+        elif name == b"data":
+            self.field_size += len(value) + 1
+            if self.field_size > BODY_LIMIT:
+                raise ProbeError("SSE event is too large")
+            self.fields.append(value)
+
+    def add_text(self, text):
+        if text:
+            self.texts.append(text)
+            if self.emit_text:
+                emit(text, end="")
+
+    def handle(self, event, data):
+        if self.name == OPENAI_CHAT and data == b"[DONE]":
+            self.ended = True
+            return
+        try:
+            payload = strict_json(data)
+        except (ValueError, RecursionError) as exc:
+            raise ProbeError("invalid JSON in SSE event") from exc
+        if not isinstance(payload, dict):
+            raise ProbeError("SSE data must be a JSON object")
+        kind = payload.get("type") or event
+        if event == "error" or kind in ("error", "response.failed", "response.incomplete") or payload.get("error") is not None:
+            response = obj(payload.get("response"))
+            detail = (error_message(payload.get("error")) or error_message(response.get("error"))
+                      or string(obj(response.get("incomplete_details")).get("reason")))
+            raise ProbeError(f"stream error ({event or kind or 'API error'})" + (": " + self.redact(detail)[:1200] if detail else ""))
+        if self.name == OPENAI_CHAT:
+            self.openai_event(payload)
+        elif self.name == RESPONSES:
+            self.responses_event(kind, payload)
+        elif self.name == GEMINI:
+            parts, finished = gemini_parts(payload)
+            self.ended |= finished
+            if not self.custom:
+                for part in map(obj, parts):
+                    if not part.get("thought"):
+                        self.add_text(string(part.get("text")))
+                    if "functionCall" in part:
+                        self.gemini_calls.append(function_call(obj(part["functionCall"]), args_field="args"))
+        else:
+            self.anthropic_event(kind, payload)
+
+    def openai_event(self, payload):
+        if self.custom:
+            return
+        choices = arr(payload.get("choices"))
+        delta = obj(obj(choices[0]).get("delta")) if choices else {}
+        self.add_text(string(delta.get("content")))
+        for tool in map(obj, arr(delta.get("tool_calls"))):
+            index = tool.get("index")
+            if type(index) is not int:
+                raise ProbeError("streamed tool call has no valid index")
+            call = self.calls.setdefault(index, ToolCall(arguments=""))
+            function = obj(tool.get("function"))
+            call.id = string(tool.get("id")) or call.id
+            call.name += string(function.get("name"))
+            call.arguments += string(function.get("arguments"))
+
+    def responses_event(self, kind, payload):
+        if kind == "response.completed":
+            self.ended = True
+            if not self.custom:
+                text, calls = parse_reply(RESPONSES, obj(payload.get("response")))
+                if not self.texts:
+                    self.add_text(text)
+                if calls:
+                    self.calls = dict(enumerate(calls))
+            return
+        if self.custom:
+            return
+        if kind == "response.output_text.delta":
+            self.add_text(string(payload.get("delta")))
+        elif kind in ("response.output_item.added", "response.output_item.done"):
+            item = obj(payload.get("item"))
+            if item.get("type") == "function_call":
+                idx = payload.get("output_index")
+                if type(idx) is not int:
+                    raise ProbeError("streamed tool call has no valid output index")
+                prev = self.calls.get(idx, ToolCall(arguments=""))
+                call = function_call(item, "call_id")
+                self.calls[idx] = ToolCall(call.name or prev.name, call.id or prev.id,
+                                           call.arguments or prev.arguments)
+        elif kind in ("response.function_call_arguments.delta", "response.function_call_arguments.done"):
+            idx = payload.get("output_index")
+            if type(idx) is not int:
+                raise ProbeError("streamed tool arguments have no valid output index")
+            call = self.calls.setdefault(idx, ToolCall(arguments=""))
+            if kind.endswith(".delta"):
+                call.arguments = string(call.arguments) + string(payload.get("delta"))
+            else:
+                call.arguments = payload.get("arguments", call.arguments)
+
+    def anthropic_event(self, kind, payload):
+        if kind == "message_stop":
+            self.ended = True
+        if self.custom:
+            return
+        if kind == "content_block_start":
+            block = obj(payload.get("content_block"))
+            if block.get("type") == "text":
+                self.add_text(string(block.get("text")))
+            elif block.get("type") == "tool_use":
+                idx = payload.get("index")
+                if type(idx) is not int:
+                    raise ProbeError("streamed tool call has no valid index")
+                self.calls[idx] = function_call(block, args_field="input")
+        elif kind == "content_block_delta":
+            delta = obj(payload.get("delta"))
+            if delta.get("type") == "text_delta":
+                self.add_text(string(delta.get("text")))
+            elif delta.get("type") == "input_json_delta":
+                idx = payload.get("index")
+                if type(idx) is not int or idx not in self.calls:
+                    raise ProbeError("streamed tool arguments have no matching tool call")
+                call = self.calls[idx]
+                call.arguments = string(call.arguments) + string(delta.get("partial_json"))
+
+    def result(self):
+        if not self.ended:
+            raise ProbeError("SSE stream ended before its completion event")
+        return "".join(self.texts), list(self.calls.values()) + self.gemini_calls
+
+
+def detect_format(payload):
+    data = payload.get("data")
+    models = payload.get("models")
+    if isinstance(data, list) and isinstance(models, list):
+        return None
+    if isinstance(models, list) and all(string(obj(row).get("name")) for row in models):
+        return GEMINI
+    if not isinstance(data, list) or not all(string(obj(row).get("id")) for row in data):
+        return None
+    anthropic = ("has_more" in payload and ("first_id" in payload or "last_id" in payload)
+                 or any(obj(row).get("type") == "model" for row in data))
+    openai = payload.get("object") == "list" or any(obj(row).get("object") == "model" for row in data)
+    if anthropic and openai:
+        return None
+    if anthropic:
+        return ANTHROPIC
+    return OPENAI_CHAT if data or openai else None
+
+
+def model_rows(name, payload):
+    key, id_key = ("models", "name") if name == GEMINI else ("data", "id")
+    rows = payload.get(key)
+    if not isinstance(rows, list) or not all(string(obj(row).get(id_key)) for row in rows):
+        raise ProbeError("invalid model list response")
+    return rows
+
+
+def model_id(name, row):
+    return row["name" if name == GEMINI else "id"]
+
+
+def next_page(name, payload):
+    if name == GEMINI:
+        token = payload.get("nextPageToken")
+        if not token:
+            return None
+        if isinstance(token, str):
+            return {"pageToken": token}
+    elif name == ANTHROPIC:
+        if not payload.get("has_more"):
+            return None
+        cursor = string(payload.get("last_id"))
+        if cursor:
+            return {"after_id": cursor}
+    elif not payload.get("has_more") and not payload.get("next"):
+        return None
+    raise ProbeError("model list incomplete: missing or unsupported pagination cursor")
+
+
+def check_response_error(payload, client):
+    error = obj(payload).get("error")
+    if error is not None:
+        message = client.redact(error_message(error))
+        raise ProbeError("API error" + (": " + message[:1200] if message else ""))
+
+
+class Probe:
+    def __init__(self, args, base, key, extra_headers, client, curl_requests):
+        self.args = args
+        self.base = base
+        self.key = key
+        self.extra_headers = extra_headers
+        self.client = client
+        self.adapter = Adapter(args.format) if args.format else None
+        self.first_page = None
+        self.curl_requests = curl_requests
+
+    def request(self, adapter, suffix, body=None, streaming=False, export_file=False):
+        headers = adapter.headers(self.key) + self.extra_headers
+        if body is not None:
+            headers += (Header("Content-Type", "application/json"),)
+        return Request(self.base + suffix, self.args.timeout, headers, body, streaming, export_file)
+
+    def send(self, request, streaming=None):
+        attempted = None
+        if self.args.show_curl and (self.args.command == "models" or request.body is not None):
+            def attempted(req):
+                self.curl_requests[:] = [req]
+        return self.client.run(request, streaming, attempted)
+
+    def resolve_format(self):
+        if self.adapter is not None:
+            return
+        names = (OPENAI_CHAT,) if self.key is None else (OPENAI_CHAT, GEMINI, ANTHROPIC)
+        for name in names:
+            response = self.send(self.request(Adapter(name), "/models"))
+            if 200 <= response.status < 300:
+                try:
+                    payload = obj(response_json(response))
+                except ProbeError:
+                    continue
+                detected = detect_format(payload) if payload.get("error") is None else None
+                if detected:
+                    self.adapter = Adapter(detected)
+                    self.first_page = payload
+                    if detected == OPENAI_CHAT:
+                        diag("OpenAI-style list detected; defaulting to openai-chat (use --format openai-responses for Responses)")
+                    else:
+                        diag(f"Detected format: {detected}")
+                    return
+            elif response.status not in {400, 401, 403} or name == names[-1]:
+                raise self.client.http_error(response)
+        raise ProbeError("could not identify API format from GET /models; specify --format (and --model to skip discovery)")
+
+    def models(self):
+        name = self.adapter.name
+        page = self.first_page
+        cursor = None
+        seen = set()
+        rows = {}
+        while True:
+            if page is None:
+                suffix = "/models" if cursor is None else "/models?" + cursor
+                try:
+                    response = self.send(self.request(self.adapter, suffix))
+                    if not 200 <= response.status < 300:
+                        raise self.client.http_error(response)
+                    page = obj(response_json(response))
+                    check_response_error(page, self.client)
+                except ProbeError as exc:
+                    if cursor is not None:
+                        raise ProbeError(f"model list incomplete: {exc}") from exc
+                    raise
+            try:
+                for row in model_rows(name, page):
+                    rows.setdefault(model_id(name, row), row)
+            except ProbeError as exc:
+                if cursor is not None:
+                    raise ProbeError(f"model list incomplete: {exc}") from exc
+                raise
+            params = next_page(name, page)
+            if params is None:
+                return rows
+            cursor = urlencode(params)
+            if cursor in seen:
+                raise ProbeError("model list incomplete: repeated pagination cursor")
+            seen.add(cursor)
+            page = None
+
+    def generate(self, model, messages=(), tools=(), custom_body=None):
+        name = self.adapter.name
+        custom = custom_body is not None
+        streaming = self.args.stream
+        if custom:
+            body = custom_body
+        else:
+            body = self.adapter.payload(model, messages, self.args.system_prompt, tools, streaming, self.args.effort)
+        if len(body) > BODY_LIMIT:
+            raise ConfigError(f"serialized request exceeds {BODY_LIMIT} bytes")
+        export_file = custom or any(msg.images for msg in messages)
+        request = self.request(self.adapter, self.adapter.endpoint(model, streaming), body, streaming, export_file)
+        # --body-file is a raw request/response escape hatch, not an assertion
+        # that the custom response contains any particular content type of reply.
+        factory = lambda: EventStream(name, not (self.args.raw or custom), self.client.redact, custom)
+        response = self.send(request, factory if streaming else None)
+        if not 200 <= response.status < 300:
+            raise self.client.http_error(response)
+        if streaming:
+            if response.stream is None:
+                raise ProbeError("expected an SSE response (Content-Type: text/event-stream)")
+            text, calls = response.stream.result()
+            if text and not self.args.raw and not custom:
+                emit("")
+        else:
+            payload = response_json(response)
+            check_response_error(payload, self.client)
+            if custom:
+                if not self.args.raw:
+                    emit(compact_json(payload))
+                return ""
+            if not isinstance(payload, dict):
+                raise ProbeError("expected a JSON object from the generation endpoint")
+            text, calls = parse_reply(name, payload)
+        if custom:
+            diag("SSE request completed; use --raw to view the events")
+            return ""
+        if tools:
+            allowed = {tool["name"] for tool in tools}
+            for call in calls:
+                if call.name not in allowed:
+                    raise ProbeError(f"model returned an undeclared tool: {call.name!r}")
+                encoded = compact_json(call.parse_arguments())
+                diag(f"Tool call: {call.name}" + (f" (id: {call.id})" if call.id else "") + f" arguments={encoded}")
+            if not calls:
+                diag("Model did not call a tool")
+        if not text.strip() and not (tools and calls):
+            raise ProbeError("response contains no nonempty final reply text" + (" or valid tool call" if tools else ""))
+        if not self.args.raw and not streaming and text:
+            emit(text)
+        return text
+
+
+def choose_model(models):
+    if not models:
+        raise ProbeError("no selectable models; specify --model explicitly")
+    if any(re.search(r"[\x00-\x1f\x7f-\x9f]", model) for model in models):
+        raise ProbeError("model list contains invalid IDs; specify --model explicitly")
+    fzf = shutil.which("fzf")
+    if fzf:
+        env = {k: v for k, v in os.environ.items() if k not in {"FZF_DEFAULT_OPTS", "FZF_DEFAULT_OPTS_FILE"}}
+        choice = subprocess.run(
+            [fzf, "--height=40%", "--min-height=5", "--layout=reverse", "--prompt=Model> "],
+            input="\n".join(models) + "\n", text=True, stdout=subprocess.PIPE, env=env, check=False,
+        )
+        if choice.returncode in (1, 130, -2):
+            raise Cancelled
+        if choice.returncode != 0 or choice.stdout.rstrip("\r\n") not in models:
+            raise ConfigError("fzf failed; specify --model explicitly")
+        return choice.stdout.rstrip("\r\n")
+    for index, name in enumerate(models, 1):
+        diag(f"{index}. {name}")
+    while True:
+        try:
+            choice = prompt("Model number (q to cancel): ").strip()
+        except EOFError as exc:
+            raise Cancelled from exc
+        if choice.lower() == "q":
+            raise Cancelled
+        try:
+            index = int(choice)
+        except ValueError:
+            index = 0
+        if 1 <= index <= len(models):
+            return models[index - 1]
+        diag("Invalid model number")
+
+
+ATTACHMENT = re.compile(r'''@(?:"([^"]+)"|'([^']+)'|([^\s"']+))(?=\s|$)''')
+
+
+def split_attachments(line):
+    """Consume only leading @paths; leave the remaining prompt verbatim."""
+    paths = []
+    if not line.lstrip().startswith("@"):
+        return paths, line
+    line = line.lstrip()
+    while line.startswith("@"):
+        if line.startswith("@@"):
+            return paths, line[1:]
+        match = ATTACHMENT.match(line)
+        if not match:
+            raise ConfigError('use @image.png or @"path with spaces.png", optionally followed by a message')
+        paths.append(next(value for value in match.groups() if value is not None))
+        line = line[match.end():].lstrip()
+    return paths, line
+
+
+def interactive_messages():
+    # input() uses readline when both stdin and stdout are terminals. Enable
+    # it only here, after the URL and API-key prompts have completed.
+    use_readline = False
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        try:
+            import readline  # noqa: F401 - importing enables input() line editing
+        except ImportError:
+            pass
+        else:
+            use_readline = True
+    attached = []
+    while True:
+        try:
+            line = input("You> ") if use_readline else prompt("You> ")
+        except EOFError:
+            return
+        command = line.strip()
+        if command == "/exit":
+            return
+        if not command:
+            continue
+        try:
+            paths, text = split_attachments(line)
+            images = [load_image(path) for path in paths]
+        except ConfigError as exc:
+            diag(exc)
+            continue
+        if not text:
+            attached.extend(images)
+            for path in paths:
+                diag(f"Attached to next message: {path}")
+            continue
+        yield Message(text, tuple(attached + images))
+        attached.clear()
+
+
+def chat_messages(args):
+    if args.interactive:
+        return interactive_messages(), None
+    if args.chat_file is not None:
+        try:
+            data = read_bytes(args.chat_file).decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ConfigError("--chat-file must be UTF-8 text") from exc
+        lines = data.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        messages = [Message(line) for line in lines if line.strip()]
+        if not messages:
+            raise ConfigError("--chat-file contains no nonblank lines")
+        return messages, None
+    code = "PROBE-" + secrets.token_hex(6)
+    return [Message(f"Remember this exact code: {code}. Reply only OK."),
+            Message("What was the exact code I asked you to remember? Reply only with the code.")], code
+
+
+def positive_timeout(value):
+    try:
+        number = float(value)
+    except ValueError:
+        number = float("nan")
+    if not math.isfinite(number) or not 0.001 <= number <= 2147483647:
+        raise argparse.ArgumentTypeError("timeout must be between 0.001 and 2147483647 seconds")
+    return number
+
+
+COMMAND_EXAMPLES = {
+    "models": """Examples:
+  %(prog)s                                # Prompt for URL and key if missing
+  %(prog)s -u "$URL"                       # List model IDs; auto-detect the format
+  %(prog)s -u "$URL" -m "$MODEL" -c         # Check that a model is listed; print curl
+  %(prog)s -u "$URL" -f gemini-native -r   # Inspect the raw model list
+
+  Listing a model does not prove that it can generate a reply. Use `g` to test it.""",
+    "generate": """Examples:
+  %(prog)s -p 'Reply only OK'              # Prompt for URL/key; choose a model
+  %(prog)s -u "$URL" -m "$MODEL" -sc        # Stream text and print curl
+  %(prog)s -u "$URL" -m "$MODEL" -src       # Inspect raw SSE and print curl
+  %(prog)s -f openai-responses -u "$URL" -m "$MODEL" -e low -c
+  %(prog)s -p '@./photo.png Describe it' -c
+  %(prog)s -p '@./front.png @"./back side.png" Compare these images'
+  %(prog)s --system-prompt-file ./system.txt -p 'Say hello'
+  %(prog)s -P weather -p 'Get the weather in Shanghai' -c
+  %(prog)s -F ./tools.json -p 'Pick a tool from the list'
+  %(prog)s -f openai-responses -u "$URL" -b ./request.json -c
+
+  Put @paths at the start of the prompt; use @@ for literal leading @.
+  Tool declarations let you inspect calls; no tool is executed.
+  -c prints curl but still sends the request.""",
+    "chat": """Examples (choose one mode):
+  %(prog)s -ic                            # Interactive; print only the last curl
+  %(prog)s -i -s --system-prompt-file ./system.txt
+  %(prog)s -i -e low                       # Request low reasoning effort each turn
+  %(prog)s -P memory -u "$URL" -m "$MODEL" -c
+  %(prog)s -F ./turns.txt -u "$URL" -m "$MODEL" -c
+
+Interactive input:
+  You> @./receipt.jpg What is the total?
+  You> @"./another receipt.jpg"           # Queue an image for the next message
+  You> Compare it with the first receipt.
+  You> /exit
+
+  In a terminal with readline, use arrows for history and Ctrl-A/E to edit.
+  Input history is not saved between runs.
+  The chat file is UTF-8, with one user message per nonblank line (text only).
+  -c prints only the last generation request, with its conversation history.""",
+}
+
+
+def make_parser():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    subs = parser.add_subparsers(dest="subcommand", required=True)
+    summaries = [("models", "m", "list model IDs"), ("generate", "g", "send one generation request"),
+                 ("chat", "c", "send several turns with conversation history")]
+    for name, alias, summary in summaries:
+        sub = subs.add_parser(
+            name, aliases=[alias], description=f"{summary.capitalize()} (alias: {alias}).", help=summary,
+            epilog=COMMAND_EXAMPLES[name], formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False,
+        )
+        sub.set_defaults(command=name)
+        sub.add_argument("-f", "--format", choices=FORMATS, help="API format (default: identify from GET /models)")
+        sub.add_argument("-u", "--base-url", help="API root including the version path, e.g. https://api.example.com/v1; prompted if omitted in a terminal")
+        sub.add_argument("-m", "--model", help="check that this model ID is listed" if name == "models"
+                         else "model ID (select from the list interactively if omitted)")
+        sub.add_argument("-t", "--timeout", type=positive_timeout, default=30.0, metavar="SECONDS",
+                         help="total request timeout (default: 30s)")
+        sub.add_argument("-c", "--show-curl", action="store_true",
+                         help="print one curl at the end, including the actual API key in plaintext"
+                         + (" (last list request)" if name == "models" else " (last generation request only)"))
+        sub.add_argument("-r", "--raw", action="store_true", help="write raw response bodies to stdout")
+        auth = sub.add_mutually_exclusive_group()
+        auth.add_argument("--api-key", help="API key override (default: LLM_API_KEY, or a terminal prompt if unset)")
+        auth.add_argument("--prompt-key", action="store_true", help="always prompt for API key, masking characters as *")
+        auth.add_argument("--no-auth", action="store_true", help="do not send API credentials")
+        sub.add_argument("-H", "--header", action="append", default=[], metavar="NAME: VALUE", help="add a non-secret header")
+        sub.add_argument("--header-env", action="append", default=[], metavar="NAME=ENV_VAR",
+                         help="add a header from an environment variable")
+        if name != "models":
+            sub.add_argument("-s", "--stream", action="store_true", help="request SSE instead of JSON")
+            sub.add_argument("-e", "--effort", metavar="LEVEL",
+                             help="request a reasoning level (e.g. low); valid levels depend on the model and API")
+            system = sub.add_mutually_exclusive_group()
+            system.add_argument("-S", "--system-prompt", metavar="TEXT", help="send a system instruction")
+            system.add_argument("--system-prompt-file", metavar="PATH", help="read a system instruction from a UTF-8 file")
+        if name == "generate":
+            sub.add_argument("-p", "--prompt", metavar="TEXT",
+                             help='user message; use leading @paths for images, e.g. \'@photo.png Describe it\'')
+            sub.add_argument("-b", "--body-file", metavar="PATH", help="send a native request body unchanged (requires --format)")
+            tools = sub.add_mutually_exclusive_group()
+            tools.add_argument("-P", "--tool-preset", choices=tuple(TOOL_PRESETS), help="built-in list of function declarations")
+            tools.add_argument("--tools-json", metavar="JSON", help="inline JSON array of function declarations")
+            tools.add_argument("-F", "--tools-file", metavar="PATH", help="JSON file containing function declarations")
+        if name == "chat":
+            modes = sub.add_mutually_exclusive_group(required=True)
+            modes.add_argument("-P", "--chat-preset", choices=("memory",), help="use a named conversation preset")
+            modes.add_argument("-F", "--chat-file", metavar="PATH", help="read user turns from nonblank lines in a UTF-8 file")
+            modes.add_argument("-i", "--interactive", action="store_true", help="read turns from the terminal (@path to attach an image, /exit to quit)")
+    return parser
+
+
+def run(args, curl_requests):
+    tty = sys.stdin.isatty()
+    if args.model is not None and (not args.model.strip() or re.search(r"[\x00-\x1f\x7f-\x9f]", args.model)):
+        raise ConfigError("invalid --model")
+    if args.base_url is None and not tty:
+        raise ConfigError("--base-url is required when stdin is not a terminal")
+    model = args.model
+    custom_body = None
+    tools = []
+    images = ()
+    message = None
+    if args.command == "generate":
+        if args.body_file is not None:
+            if not args.format or any(value is not None for value in (
+                args.prompt, args.system_prompt, args.system_prompt_file, args.effort,
+                args.tool_preset, args.tools_file, args.tools_json,
+            )):
+                raise ConfigError("--body-file requires --format and cannot be combined with prompts, --effort or tool lists")
+            custom_body = read_bytes(args.body_file)
+            data = config_json(custom_body, "--body-file")
+            if not isinstance(data, dict):
+                raise ConfigError("--body-file must contain a JSON object")
+            if args.format == GEMINI:
+                if model is None:
+                    raise ConfigError("--body-file with gemini-native requires --model")
+            else:
+                body_model = string(data.get("model"))
+                if not body_model.strip() or (model is not None and body_model != model):
+                    raise ConfigError("--body-file must contain a model ID matching --model if given")
+                model = body_model
+                if not isinstance(data.get("stream", False), bool) or data.get("stream", False) != args.stream:
+                    raise ConfigError('--stream must match "stream": true in --body-file')
+        else:
+            tools = get_tools(args)
+            message = args.prompt
+            if message is not None:
+                paths, message = split_attachments(message)
+                images = tuple(load_image(path) for path in paths)
+            if images and not message:
+                message = "Briefly describe the attached image(s)."
+    if args.command == "chat":
+        if args.interactive and not tty:
+            raise ConfigError("--interactive requires a terminal")
+        turns, expected = chat_messages(args)
+    if args.command != "models":
+        if args.effort is not None and not args.effort.strip():
+            raise ConfigError("--effort must not be empty")
+        if model is None and not tty:
+            raise ConfigError("--model is required when stdin is not a terminal")
+        if args.system_prompt_file is not None:
+            try:
+                args.system_prompt = read_bytes(args.system_prompt_file).decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise ConfigError("--system-prompt-file must be UTF-8 text") from exc
+    base = get_base(args.base_url, tty)
+    key, headers = get_headers(args, tty)
+    curl = shutil.which("curl")
+    if not curl:
+        raise ConfigError("curl is not installed or is not on PATH")
+    secrets_to_hide = [header.value for header in headers if header.env]
+    if key:
+        secrets_to_hide.append(key)
+    client = Curl(curl, args.raw, secrets_to_hide)
+    probe = Probe(args, base, key, headers, client, curl_requests)
+    try:
+        probe.resolve_format()
+        if args.command == "models" or model is None:
+            models = probe.models()
+    except ProbeError as exc:
+        if args.command != "models" and (args.format is None or model is None):
+            raise ProbeError(f"{exc}; set --format and --model to bypass discovery") from exc
+        raise
+    if args.command == "models":
+        if args.model is None:
+            if not args.raw:
+                for name in models:
+                    emit(name)
+        else:
+            target = args.model
+            if probe.adapter.name == GEMINI and target not in models:
+                target = "models/" + target.removeprefix("models/")
+            if target not in models:
+                raise ProbeError(f"model not in list: {args.model}")
+            if not args.raw:
+                emit(target)
+        return
+    if model is None:
+        selectable = [name for name, row in models.items()
+                      if probe.adapter.name != GEMINI or "supportedGenerationMethods" not in row
+                      or "generateContent" in arr(row["supportedGenerationMethods"])]
+        model = choose_model(selectable)
+    if args.command == "generate":
+        if message is None:
+            message = "Reply briefly: hello."
+        probe.generate(model, (Message(message, images),), tools, custom_body)
+    else:
+        history = []
+        last_reply = ""
+        for turn, message in enumerate(turns, 1):
+            if not args.interactive:
+                diag(f"Turn {turn}")
+            history.append(message)
+            last_reply = probe.generate(model, history)
+            history.append(Message(last_reply, role="assistant"))
+        if expected is not None and expected not in last_reply:
+            raise ProbeError("context test failed: reply did not contain the expected code")
+        if expected is not None:
+            diag("Context test passed")
+
+
+def main(argv=None):
+    args = make_parser().parse_args(argv)
+    curl_requests = []
+    code = 0
+    try:
+        run(args, curl_requests)
+    except (KeyboardInterrupt, Cancelled):
+        diag("Cancelled")
+        code = 130
+    except ProbeError as exc:
+        diag(f"Probe failed: {exc}")
+        code = 1
+    except BrokenPipeError:
+        code = 1
+    except (ConfigError, OSError, ValueError, RecursionError) as exc:
+        diag(f"Configuration/local error: {exc}")
+        code = 2
+    if curl_requests:
+        diag("\n========================")
+        for request in curl_requests:
+            try:
+                request.show()
+            except (OSError, UnicodeError) as exc:
+                diag(f"Could not export curl command: {exc}")
+                code = code or 2
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,5 +1,5 @@
 {
-  xdg.configFIle."zellij/config.kdl".txt = ''
+  xdg.configFile."zellij/config.kdl".text = ''
     theme "catppuccin-mocha"
 
     pane_frames false        // 隐藏窗格边框和标题栏，画面瞬间清爽（按 Ctrl+p 再按 z 可随时临时切换）
