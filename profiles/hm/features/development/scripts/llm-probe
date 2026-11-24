@@ -1335,7 +1335,11 @@ def main(argv=None):
         diag(f"Configuration/local error: {exc}")
         code = 2
     if curl_requests:
-        diag("\n========================")
+        try:
+            width = os.get_terminal_size(sys.stderr.fileno()).columns or 24
+        except OSError:
+            width = 24
+        diag("\n" + "=" * width)
         for request in curl_requests:
             try:
                 request.show()
