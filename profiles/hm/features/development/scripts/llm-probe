@@ -381,7 +381,8 @@ class Adapter:
                 body["output_config"] = {"effort": effort}
         if streaming and self.name != GEMINI:
             body["stream"] = True
-        return compact_json(body).encode("ascii")
+        # Use the same readable JSON for the actual request and its replay.
+        return json.dumps(body, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
 
 
 @dataclass(frozen=True)
