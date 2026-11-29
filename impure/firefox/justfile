@@ -1,0 +1,11 @@
+default:
+    @just --justfile {{ source_file() }} --list
+
+all *args:
+    {{ source_directory() }}/deploy.sh all {{ args }}
+
+prefs *args:
+    {{ source_directory() }}/deploy.sh prefs {{ args }}
+
+exts *args:
+    {{ source_directory() }}/deploy.sh exts {{ args }}
