@@ -52,12 +52,15 @@ just impure firefox all work
 
 ## `user.js` 与平台条件指令
 
-### 原生机制说明
+### 原生机制与自动回滚
 
 Firefox 每次启动时会读取 `<profile>/user.js`，将其中的 `user_pref("key", value);` 覆写进运行时数据库 `prefs.js`：
 
 - 运行时在 `about:config` 修改了 `user.js` 中已定义的项，下次重启会被 `user.js` 覆盖回来。
-- 从 `user.js` **删掉**某一行，**不会**自动把 `prefs.js` 恢复为默认值，如需回滚请在 `about:config` 手动重置。
+- Firefox 原生不会在删除 `user.js` 条目后回滚 `prefs.js`，但 `deploy.sh` 做了**精准自动回滚**：
+  - 每次 `prefs` 部署会对比**旧 `<profile>/user.js`** 与**新渲染结果**，自动找出被移除的 key（包括从 `extensions.toml` 移除的钩子）。
+  - 仅从 `<profile>/prefs.js` 中删除这些被移除的 key（绝不影响你在界面或 `about:config` 里改的其他设置）。
+  - 若检测到需要回滚且 Firefox 正在运行，脚本会先中止并提示关闭 Firefox，避免 Firefox 退出时把内存中的旧值刷回 `prefs.js`。
 
 ### 条件预处理拓展
 

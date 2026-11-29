@@ -176,6 +176,119 @@ render_user_js() {
   ' "$src"
 }
 
+extract_pref_keys() {
+  awk '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*user_pref\([[:space:]]*"[^"]+"[[:space:]]*,/) {
+        sub(/^[[:space:]]*user_pref\([[:space:]]*"/, "", line)
+        sub(/"[[:space:]]*,.*$/, "", line)
+        print line
+      }
+    }
+  '
+}
+
+is_firefox_running() {
+  local profile_dir="$1"
+  case "$OS" in
+    Darwin)
+      pgrep -x firefox >/dev/null 2>&1
+      ;;
+    Linux)
+      if [[ -L "$profile_dir/lock" ]]; then
+        local target pid
+        target="$(readlink "$profile_dir/lock" || true)"
+        pid="${target##*+}"
+        if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+          return 0
+        fi
+      fi
+      pgrep -x firefox >/dev/null 2>&1 || pgrep -x .firefox-wrappe >/dev/null 2>&1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+rollback_removed_prefs() {
+  local profile_dir="$1"
+  local new_rendered="$2"
+  local old_user_js="$profile_dir/user.js"
+  local prefs_js="$profile_dir/prefs.js"
+
+  [[ -f "$old_user_js" ]] || return 0
+  [[ -f "$prefs_js" ]] || return 0
+
+  local old_keys new_keys removed_keys
+  old_keys="$(extract_pref_keys < "$old_user_js" | sort -u)"
+  new_keys="$(printf '%s\n' "$new_rendered" | extract_pref_keys | sort -u)"
+
+  removed_keys="$(awk '
+    NR == FNR { keep[$0] = 1; next }
+    $0 != "" && !($0 in keep) { print $0 }
+  ' <(printf '%s\n' "$new_keys") <(printf '%s\n' "$old_keys"))"
+
+  [[ -n "$removed_keys" ]] || return 0
+
+  # Filter to keys that actually exist in prefs.js
+  local present_removed
+  present_removed="$(awk '
+    NR == FNR { rem[$0] = 1; next }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*user_pref\([[:space:]]*"[^"]+"[[:space:]]*,/) {
+        k = line
+        sub(/^[[:space:]]*user_pref\([[:space:]]*"/, "", k)
+        sub(/"[[:space:]]*,.*$/, "", k)
+        if (k in rem) print k
+      }
+    }
+  ' <(printf '%s\n' "$removed_keys") "$prefs_js" | sort -u)"
+
+  [[ -n "$present_removed" ]] || return 0
+
+  if [[ "$DRY_RUN" == "1" ]]; then
+    while IFS= read -r k; do
+      [[ -n "$k" ]] && echo "[dry-run] rollback pref -> $k (from prefs.js)"
+    done <<< "$present_removed"
+    return 0
+  fi
+
+  if is_firefox_running "$profile_dir"; then
+    echo "error: detected removed pref(s) that must be rolled back from prefs.js:" >&2
+    while IFS= read -r k; do
+      [[ -n "$k" ]] && echo "  - $k" >&2
+    done <<< "$present_removed"
+    echo "Please quit Firefox first, then re-run so prefs.js can be cleaned without being overwritten on exit." >&2
+    exit 1
+  fi
+
+  local tmp="$profile_dir/.tmp.prefs.js"
+  awk '
+    NR == FNR { rem[$0] = 1; next }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*user_pref\([[:space:]]*"[^"]+"[[:space:]]*,/) {
+        k = line
+        sub(/^[[:space:]]*user_pref\([[:space:]]*"/, "", k)
+        sub(/"[[:space:]]*,.*$/, "", k)
+        if (k in rem) next
+      }
+      print $0
+    }
+  ' <(printf '%s\n' "$present_removed") "$prefs_js" > "$tmp"
+  mv "$tmp" "$prefs_js"
+
+  while IFS= read -r k; do
+    [[ -n "$k" ]] && echo "rolled back pref       -> $k (removed from prefs.js)"
+  done <<< "$present_removed"
+}
+
 render_ext_prefs() {
   local toml_file="$1"
   [[ -f "$toml_file" ]] || return 0
@@ -408,6 +521,8 @@ main() {
     if [[ -n "$ext_prefs" ]]; then
       rendered="${rendered}"$'\n'"${ext_prefs}"
     fi
+
+    rollback_removed_prefs "$profile_dir" "$rendered"
 
     if [[ "$DRY_RUN" == "1" ]]; then
       echo "[dry-run] user.js      -> $profile_dir/user.js"
