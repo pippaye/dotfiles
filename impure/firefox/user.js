@@ -14,6 +14,8 @@ user_pref("browser.shell.checkDefaultBrowser", false);
 
 // Tabs & links
 user_pref("browser.link.open_newwindow", 1);
+user_pref("sidebar.revamp", true);
+user_pref("sidebar.verticalTabs", true);
 
 // Privacy & telemetry
 user_pref("datareporting.healthreport.uploadEnabled", false);

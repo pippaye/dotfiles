@@ -1,0 +1,72 @@
+# Firefox extensions (unpinned, profile-level sideloading)
+#
+# Each [section] is a readable addon name:
+#   - By default, AMO slug = section name (e.g. [ublock-origin])
+#   - Set `slug = "..."` when the AMO slug differs from the section name
+#   - Set `url = "..."` for non-AMO XPI sources (optional `id = "..."` skips re-download)
+#   - Optional `prefs = { "key" = value }` or `user_js = "..."` appends preferences to user.js
+
+# Video
+[video-speed-controller]
+slug = "videospeed"
+
+# Userscripts
+[violentmonkey]
+
+# Styling & theme
+[stylus]
+slug = "styl-us"
+
+[sleeping-miku-animated]
+prefs."extensions.activeThemeID" = "sleeping-miku@example.com"
+
+# Password manager
+[bitwarden]
+slug = "bitwarden-password-manager"
+
+# Image
+[search-by-image]
+slug = "search_by_image"
+
+# Tab management
+[duplicate-tabs-closer]
+
+[search-bookmarks-history-tabs]
+slug = "search-tabs-bookmarks-history"
+
+# AI
+[chatgptbox]
+
+# Ad blocker
+[ublock-origin]
+
+# Isolation & privacy
+[containerise]
+
+[user-agent-string-switcher]
+
+# Keyboard navigation
+[vimium-c]
+
+# App integration
+[zotero-connector]
+id = "zotero@chnm.gmu.edu"
+url = "https://www.zotero.org/download/connector/dl?browser=firefox"
+
+[open-in-mpv]
+slug = "iina-open-in-mpv"
+
+# Web enhancements
+[ccfrank]
+
+[steam-database]
+
+[fastforward]
+slug = "fastforwardteam"
+
+[search-jumper]
+slug = "searchjumper"
+
+# Dictionary
+[saladict]
+slug = "非官方-沙拉查词-聚合词典划词翻译"

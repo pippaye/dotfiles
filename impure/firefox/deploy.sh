@@ -176,56 +176,201 @@ render_user_js() {
   ' "$src"
 }
 
+render_ext_prefs() {
+  local toml_file="$1"
+  [[ -f "$toml_file" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  python3 - "$toml_file" <<'PYEOF'
+import json
+import sys
+
+toml_file = sys.argv[1]
+try:
+    import tomllib
+except ImportError:
+    sys.exit(0)
+
+with open(toml_file, "rb") as f:
+    addons = tomllib.load(f)
+
+blocks = []
+for name, cfg in addons.items():
+    if not isinstance(cfg, dict):
+        continue
+    lines = []
+    prefs = cfg.get("prefs")
+    if isinstance(prefs, dict):
+        for k, v in prefs.items():
+            lines.append(f"user_pref({json.dumps(k)}, {json.dumps(v)});")
+    raw_js = cfg.get("user_js")
+    if isinstance(raw_js, str) and raw_js.strip():
+        lines.append(raw_js.strip())
+    if lines:
+        blocks.append(f"// Extension: {name}\n" + "\n".join(lines))
+
+if blocks:
+    print("\n// --- Extension hooks (from extensions.toml) ---")
+    print("\n\n".join(blocks))
+PYEOF
+}
+
 deploy_extensions() {
   local profile_dir="$1"
-  local list_file="$SCRIPT_DIR/extensions.txt"
+  local toml_file="$SCRIPT_DIR/extensions.toml"
   local ext_dir="$profile_dir/extensions"
 
-  [[ -f "$list_file" ]] || return 0
+  [[ -f "$toml_file" ]] || return 0
 
-  if [[ "$DRY_RUN" != "1" ]]; then
-    mkdir -p "$ext_dir"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: python3 is required to install extensions from extensions.toml" >&2
+    exit 1
   fi
 
-  local installed=0
-  local skipped=0
-  local line addon_id url dst tmp
+  python3 - "$toml_file" "$ext_dir" "$DRY_RUN" <<'PYEOF'
+import concurrent.futures
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zipfile
 
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%$'\r'}"
-    [[ -z "${line// }" ]] && continue
-    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+toml_file, ext_dir, dry_run_arg = sys.argv[1], sys.argv[2], sys.argv[3]
+dry_run = dry_run_arg == "1"
 
-    read -r addon_id url <<< "$line"
-    dst="$ext_dir/$addon_id.xpi"
+def load_toml(path):
+    try:
+        import tomllib
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except ImportError:
+        # Minimal fallback for Python < 3.11 (supports [section] and key = "val")
+        data = {}
+        current = None
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                m = re.match(r"^\[([^\]]+)\]$", line)
+                if m:
+                    current = m.group(1).strip().strip('"').strip("'")
+                    data.setdefault(current, {})
+                    continue
+                if "=" in line and current is not None:
+                    k, v = line.split("=", 1)
+                    data[current][k.strip()] = v.strip().strip('"').strip("'")
+        return data
 
-    if [[ -f "$dst" ]]; then
-      skipped=$((skipped + 1))
-      continue
-    fi
+def fetch_bytes(url, timeout=15, retries=3):
+    last_err = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:
+            last_err = e
+            if attempt + 1 < retries:
+                time.sleep(0.5 * (attempt + 1))
+    raise last_err
 
-    if [[ "$DRY_RUN" == "1" ]]; then
-      echo "[dry-run] download     -> $dst"
-      installed=$((installed + 1))
-      continue
-    fi
+def amo_resolve(slug):
+    url = f"https://addons.mozilla.org/api/v5/addons/addon/{urllib.parse.quote(slug, safe='')}/"
+    meta = json.loads(fetch_bytes(url, timeout=15))
+    guid = meta.get("guid")
+    file_url = (meta.get("current_version") or {}).get("file", {}).get("url")
+    if not file_url:
+        file_url = f"https://addons.mozilla.org/firefox/downloads/latest/{urllib.parse.quote(slug, safe='')}/latest.xpi"
+    return guid, file_url
 
-    echo "downloading $addon_id ..."
-    tmp="$ext_dir/.tmp.$addon_id.xpi"
-    if curl -fsSL "$url" -o "$tmp"; then
-      mv "$tmp" "$dst"
-      installed=$((installed + 1))
-    else
-      rm -f "$tmp"
-      echo "warn: failed to download $addon_id ($url)" >&2
-    fi
-  done < "$list_file"
+def extract_id_from_xpi(xpi_path):
+    with zipfile.ZipFile(xpi_path) as z:
+        m = json.loads(z.read("manifest.json"))
+    return (
+        (m.get("browser_specific_settings") or {}).get("gecko", {}).get("id")
+        or (m.get("applications") or {}).get("gecko", {}).get("id")
+    )
 
-  if [[ "$DRY_RUN" == "1" ]]; then
-    echo "[dry-run] extensions   -> $installed to download, $skipped already present"
-  else
-    echo "deployed extensions    -> $installed downloaded, $skipped already present"
-  fi
+def resolve_entry(name, cfg):
+    if "url" in cfg:
+        return name, cfg.get("id"), cfg["url"], None
+    slug = cfg.get("slug", name)
+    try:
+        guid, file_url = amo_resolve(slug)
+        if not guid:
+            return name, None, None, f"AMO returned no guid for slug '{slug}'"
+        return name, guid, file_url, None
+    except Exception as e:
+        return name, None, None, f"AMO lookup failed for '{slug}': {e}"
+
+addons = load_toml(toml_file)
+if not dry_run:
+    os.makedirs(ext_dir, exist_ok=True)
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    futures = [pool.submit(resolve_entry, name, cfg or {}) for name, cfg in addons.items()]
+    results = [f.result() for f in futures]
+
+installed = 0
+skipped = 0
+failed = 0
+
+for name, addon_id, url, err in results:
+    if err:
+        print(f"warn: {name}: {err}", file=sys.stderr)
+        failed += 1
+        continue
+
+    if addon_id:
+        dst = os.path.join(ext_dir, f"{addon_id}.xpi")
+        if os.path.exists(dst):
+            skipped += 1
+            continue
+        if dry_run:
+            print(f"[dry-run] {name:30s} -> {addon_id}.xpi")
+            installed += 1
+            continue
+    elif dry_run:
+        print(f"[dry-run] {name:30s} -> (id resolved on download) {url}")
+        installed += 1
+        continue
+
+    print(f"downloading {name} ...")
+    tmp = os.path.join(ext_dir, f".tmp.{name}.xpi")
+    try:
+        data = fetch_bytes(url, timeout=30)
+        with open(tmp, "wb") as out:
+            out.write(data)
+        if not addon_id:
+            addon_id = extract_id_from_xpi(tmp)
+            if not addon_id:
+                raise RuntimeError("manifest.json missing gecko.id")
+        dst = os.path.join(ext_dir, f"{addon_id}.xpi")
+        if os.path.exists(dst):
+            os.remove(tmp)
+            skipped += 1
+        else:
+            os.replace(tmp, dst)
+            installed += 1
+    except Exception as e:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        print(f"warn: failed to download {name} ({url}): {e}", file=sys.stderr)
+        failed += 1
+
+prefix = "[dry-run] extensions  " if dry_run else "deployed extensions   "
+action = "to download" if dry_run else "downloaded"
+msg = f"{prefix} -> {installed} {action}, {skipped} already present"
+if failed:
+    msg += f", {failed} failed"
+print(msg)
+if failed:
+    sys.exit(1)
+PYEOF
 }
 
 main() {
@@ -257,8 +402,12 @@ main() {
   echo "target profile: $profile_dir"
 
   if [[ "$MODE" == "all" || "$MODE" == "prefs" ]]; then
-    local rendered
+    local rendered ext_prefs
     rendered="$(render_user_js "$SCRIPT_DIR/user.js")"
+    ext_prefs="$(render_ext_prefs "$SCRIPT_DIR/extensions.toml")"
+    if [[ -n "$ext_prefs" ]]; then
+      rendered="${rendered}"$'\n'"${ext_prefs}"
+    fi
 
     if [[ "$DRY_RUN" == "1" ]]; then
       echo "[dry-run] user.js      -> $profile_dir/user.js"
