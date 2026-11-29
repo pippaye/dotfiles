@@ -1,3 +1,5 @@
+mod impure
+
 default:
     just --list
 
@@ -9,10 +11,6 @@ deploy-both: deploy-nixos deploy-home
 
 deploy-darwin:
     sudo darwin-rebuild switch
-
-deploy-brew:
-    brew bundle --file=infra/brew/Brewfile
-
 
 update-flake:
     nix flake update

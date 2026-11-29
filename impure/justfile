@@ -1,0 +1,5 @@
+default:
+    @just --justfile {{ source_file() }} --list
+
+brew *args:
+    brew bundle --file={{ source_directory() }}/brew/Brewfile {{ args }}
