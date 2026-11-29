@@ -20,8 +20,8 @@ let
       binname = "nvim";
     };
     browser = {
-      desktopEntry = "zen-beta.desktop";
-      binname = "zen";
+      desktopEntry = "firefox.desktop";
+      binname = "firefox";
     };
     file-manager = {
       pkg = yazi;

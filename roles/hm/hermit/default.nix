@@ -7,7 +7,6 @@ in
     "${hmQuirks}/github-access-limits.nix"
     "${hmProfiles}/common"
     "${hmProfiles}/nix/sops.nix"
-    "${hmProfiles}/features/browsers/zen"
     "${hmProfiles}/features/development"
     "${hmProfiles}/features/downloading/bittorrent.nix"
     "${hmProfiles}/features/downloading/aria2.nix"

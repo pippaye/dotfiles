@@ -8,7 +8,6 @@ in
     "${hmProfiles}/common"
     "${hmProfiles}/preferences"
     "${hmProfiles}/nix/sops.nix"
-    "${hmProfiles}/features/browsers/zen"
     "${hmProfiles}/features/cool"
     "${hmProfiles}/features/desktop"
     "${hmProfiles}/features/development"

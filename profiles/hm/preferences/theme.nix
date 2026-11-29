@@ -32,7 +32,6 @@
     targets.neovim.enable = false;
     targets.nixvim.enable = false;
     targets.kitty.enable = true;
-    targets.zen-browser.profileNames = [ "default-profile" ];
     targets.qt = {
       enable = true;
       platform = "qtct";

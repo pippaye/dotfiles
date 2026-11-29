@@ -365,7 +365,7 @@
         Mod+Space { spawn "fuzzel"; }
         Mod+Backspace { spawn "sh" "-c" "swaylock && niri msg action power-off-monitors"; }
         Mod+Delete { spawn "wlogout"; }
-        Mod+F1 { spawn "zen"; }
+        Mod+F1 { spawn "firefox"; }
         Mod+F2 { spawn "nautilus"; }
         Mod+F3 { spawn "kitty" "nvim"; }
         Mod+F10 { spawn "toggle-swayidle"; }
