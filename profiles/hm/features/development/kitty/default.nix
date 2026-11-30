@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  isDarwin,
   ...
 }:
 let
@@ -9,6 +10,7 @@ in
 {
   programs.kitty = lib.mkIf cfg.daily {
     enable = true;
+    package = lib.mkIf isDarwin null;
     shellIntegration.enableZshIntegration = true;
     extraConfig = ''
       enable_audio_bell no

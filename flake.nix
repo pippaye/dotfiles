@@ -1,64 +1,64 @@
 {
   description = "just dotfiles";
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable?shallow=1";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
     nix-darwin = {
-      url = "github:nix-darwin/nix-darwin/master?shallow=1";
+      url = "github:nix-darwin/nix-darwin/master";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    nixpkgs-stable.url = "github:nixos/nixpkgs/nixos-25.11?shallow=1";
-    nixos-hardware.url = "github:NixOS/nixos-hardware/master?shallow=1";
+    nixpkgs-stable.url = "github:nixos/nixpkgs/nixos-26.11";
+    nixos-hardware.url = "github:NixOS/nixos-hardware/master";
     nixvim = {
-      url = "github:nix-community/nixvim/main?shallow=1";
+      url = "github:nix-community/nixvim/main";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.systems.follows = "systems";
     };
     home-manager = {
-      url = "github:nix-community/home-manager?shallow=1";
+      url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     stylix = {
-      url = "github:nix-community/stylix?shallow=1";
+      url = "github:nix-community/stylix";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.systems.follows = "systems";
     };
     nur = {
-      url = "github:nix-community/NUR?shallow=1";
+      url = "github:nix-community/NUR";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-index-database = {
-      url = "github:nix-community/nix-index-database?shallow=1";
+      url = "github:nix-community/nix-index-database";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     disko = {
-      url = "github:nix-community/disko?shallow=1";
+      url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     sops-nix = {
-      url = "github:Mic92/sops-nix?shallow=1";
+      url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    flake-utils.url = "github:numtide/flake-utils?shallow=1";
+    flake-utils.url = "github:numtide/flake-utils";
     systems.url = "github:nix-systems/default/future-26.11";
-    vscode-server.url = "github:nix-community/nixos-vscode-server?shallow=1";
-    deploy-rs.url = "github:serokell/deploy-rs?shallow=1";
+    vscode-server.url = "github:nix-community/nixos-vscode-server";
+    deploy-rs.url = "github:serokell/deploy-rs";
     microvm = {
-      url = "github:microvm-nix/microvm.nix?shallow=1";
+      url = "github:microvm-nix/microvm.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    impermanence.url = "github:nix-community/impermanence?shallow=1";
-    nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel?shallow=1";
+    impermanence.url = "github:nix-community/impermanence";
+    nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel";
     dnsctl-nix = {
-      url = "github:pippaye/dnsctl.nix?shallow=1";
+      url = "github:pippaye/dnsctl.nix";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.bun2nix.inputs.systems.follows = "systems";
     };
     lazydc = {
-      url = "github:pippaye/lazydc?shallow=1";
+      url = "github:pippaye/lazydc";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     pi-agent = {
-      url = "github:earendil-works/pi?shallow=1";
+      url = "github:earendil-works/pi";
       inputs.nixpkgs-darwin-x64.follows = "nixpkgs";
       inputs.nixpkgs.follows = "nixpkgs";
     };
