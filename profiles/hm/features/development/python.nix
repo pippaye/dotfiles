@@ -6,6 +6,20 @@
   ...
 }:
 let
+  tesseract = pkgs.tesseract.override {
+    enableLanguages = [
+      "eng"
+      "chi_sim"
+      "chi_sim_vert"
+      "chi_tra"
+      "chi_tra_vert"
+      "jpn"
+      "jpn_vert"
+      "kor"
+      "kor_vert"
+      "osd" # 方向与文字系统检测
+    ];
+  };
   python = pkgs.python3.withPackages (
     ps:
     with ps;
@@ -42,7 +56,9 @@ let
 
       # PDF
       pypdf
-      pymupdf
+      (pymupdf.override {
+        mupdf = pkgs.mupdf.override { inherit tesseract; };
+      })
       pdfplumber
       reportlab
 
@@ -80,9 +96,6 @@ let
       pytest
       ruff
       black
-
-      beancount
-      fava
     ]
     ++ lib.optionals isLinux [
       imageio
@@ -93,6 +106,8 @@ in
 {
   home.packages = lib.optionals (!cfg.lite) [
     python
+    # 让 PyMuPDF 通过 PATH 上的 tesseract 找到 OCR 模型。
+    tesseract
     pkgs.uv
   ];
 }
