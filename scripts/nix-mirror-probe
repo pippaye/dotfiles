@@ -120,6 +120,28 @@ def sort_results(results: Sequence[ProbeResult]) -> list[ProbeResult]:
     )
 
 
+def select_mirrors(
+    healthy: Sequence[ProbeResult],
+    top: int,
+    keep_official: bool,
+) -> list[ProbeResult]:
+    if top <= 0 or len(healthy) <= top:
+        return list(healthy)
+    if not keep_official:
+        return list(healthy[:top])
+
+    official = next((r for r in healthy if r.name == "nixos-official"), None)
+    if official is None:
+        return list(healthy[:top])
+
+    top_slice = list(healthy[:top])
+    if any(r.name == "nixos-official" for r in top_slice):
+        return top_slice
+
+    others = [r for r in healthy if r.name != "nixos-official"]
+    return others[: max(top - 1, 0)] + [official]
+
+
 def colorize(text: str, code: str, use_color: bool) -> str:
     if not use_color:
         return text
@@ -195,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--top",
         type=int,
         default=0,
-        help="在 --urls / --nix-config / --export 模式下仅保留前 N 个可用源（默认: 全部可用源）",
+        help="在 --urls / --nix-config / --export 模式下仅保留前 N 个可用源（默认保留 nixos-official 兜底，其余取最快的 N-1 个）",
     )
 
     fmt = p.add_mutually_exclusive_group()
@@ -253,7 +275,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     sorted_results = sort_results(results)
     healthy = [r for r in sorted_results if r.healthy]
-    selected = healthy[: args.top] if args.top > 0 else healthy
+    selected = select_mirrors(healthy, args.top, keep_official=not args.no_official)
 
     if args.json:
         payload = [
