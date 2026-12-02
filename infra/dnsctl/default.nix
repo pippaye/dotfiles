@@ -54,14 +54,10 @@ let
   hostRecordName = qualifyRecordName hostName;
   hostFqdn = if domain == null then null else "${hostRecordName}.${domain}";
 
-  caddyVirtualHostElemType = options.services.caddy.virtualHosts.type.nestedTypes.elemType;
-  caddyVirtualHostSubOptions = builtins.removeAttrs (caddyVirtualHostElemType.getSubOptions [ ]) [
-    "_module"
-  ];
-
   caddyVirtualHostType = types.attrsOf (
     types.submodule {
-      options = caddyVirtualHostSubOptions // {
+      freeformType = types.attrsOf types.anything;
+      options = {
         dnsRecordExt = mkOption {
           type = types.attrsOf types.anything;
           default = { };
