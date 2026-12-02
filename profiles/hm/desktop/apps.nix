@@ -14,16 +14,11 @@
       file-roller
       wlogout
 
-      # Editors & Office
+      # Editors
       vscode
       gimp3
-      pkgs.pkgs-stable.wpsoffice-cn
 
       # Instant messengers
-      wechat
-      qq
-      wemeet
-      my-pkgs.dingtalk
       discord
       telegram-desktop
 
@@ -59,5 +54,13 @@
   services.kdeconnect = {
     enable = true;
     indicator = true;
+  };
+
+  # Distrobox (for FHS / Chinese desktop apps via rootless podman)
+  programs.distrobox = {
+    enable = true;
+    settings = {
+      container_manager = "podman";
+    };
   };
 }
