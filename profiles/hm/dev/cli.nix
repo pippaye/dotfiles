@@ -58,6 +58,7 @@ in
           libwebp
           libavif
           texliveFull
+          typst
           aria2
           ariang
           pi
