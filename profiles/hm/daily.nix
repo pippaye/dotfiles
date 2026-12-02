@@ -1,14 +1,33 @@
 {
-  config,
+  pkgs,
   lib,
+  paths,
   isDarwin,
   ...
 }:
-let
-  cfg = config.hmProfiles.dev;
-in
 {
-  programs.kitty = lib.mkIf cfg.daily {
+  home.packages = with pkgs; [
+    # Daily tools
+    aria2
+    ariang
+    pi
+    dnsctl
+
+    # JS / MCP
+    nodejs
+    pnpm
+    playwright-mcp
+    mcp-nixos
+  ];
+
+  sops.secrets = {
+    CF_PIPPAYE_ZONE_EDIT_TOKEN = {
+      mode = "0400";
+      sopsFile = "${paths.secrets}/api-tokens.yaml";
+    };
+  };
+
+  programs.kitty = {
     enable = true;
     package = lib.mkIf isDarwin null;
     shellIntegration.enableZshIntegration = true;

@@ -15,6 +15,7 @@
       wlogout
 
       # Editors & Office
+      vscode
       gimp3
       pkgs.pkgs-stable.wpsoffice-cn
 

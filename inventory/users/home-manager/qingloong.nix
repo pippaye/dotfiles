@@ -7,8 +7,7 @@ in
     "${hmQuirks}/github-access-limits.nix"
     "${hmProfiles}/common.nix"
     "${hmProfiles}/sops.nix"
-    "${hmProfiles}/dev/git.nix"
-    "${hmProfiles}/dev/ssh.nix"
+    "${hmProfiles}/shell/cli.nix"
     "${hmProfiles}/features/topology/ssh.nix"
   ];
 }

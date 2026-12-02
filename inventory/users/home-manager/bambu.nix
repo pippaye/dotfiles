@@ -1,7 +1,8 @@
-{ pkgs, ... }:
+{ pkgs, paths, ... }:
 {
-  hmProfiles.dev.daily = false;
-  hmProfiles.dev.lite = false;
+  imports = [
+    "${paths.hmProfiles}/dev"
+  ];
   home.packages = with pkgs; [
     my-pkgs.lazydc
   ];

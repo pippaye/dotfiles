@@ -1,6 +1,5 @@
 {
   pkgs,
-  config,
   lib,
   isLinux,
   ...
@@ -78,7 +77,6 @@ let
       pyyaml
       tomlkit
       markdown
-      beautifulsoup4
       jinja2
 
       # 时间 / 文件 / 系统
@@ -101,10 +99,9 @@ let
       imageio
     ]
   );
-  cfg = config.hmProfiles.dev;
 in
 {
-  home.packages = lib.optionals (!cfg.lite) [
+  home.packages = [
     python
     # 让 PyMuPDF 通过 PATH 上的 tesseract 找到 OCR 模型。
     tesseract
