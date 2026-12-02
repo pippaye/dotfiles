@@ -84,16 +84,16 @@
 ### 配置示例
 ```nix
 # 个人桌面工作站
-imports = [ "${osRoles}/cat" ];
+imports = [ "${osRoles}/cat.nix" ];
 
 # 个人服务器
-imports = [ "${osRoles}/dog" ];
+imports = [ "${osRoles}/dog.nix" ];
 
 # 集群节点
-imports = [ "${osRoles}/cow" ];
+imports = [ "${osRoles}/cow.nix" ];
 
 # 托管服务器
-imports = [ "${osRoles}/fox" ];
+imports = [ "${osRoles}/fox.nix" ];
 ```
 
 ### 扩展角色

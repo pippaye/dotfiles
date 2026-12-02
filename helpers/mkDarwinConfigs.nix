@@ -44,7 +44,7 @@ hosts
       u:
       let
         inherit (u) username userInfo;
-        roleConfigs = if userInfo ? role then [ "${paths.hmRoles}/${userInfo.role}" ] else [ ];
+        roleConfigs = if userInfo ? role then [ "${paths.hmRoles}/${userInfo.role}.nix" ] else [ ];
         hmConfigs =
           if !(userInfo ? hmConfig) then
             roleConfigs
@@ -90,7 +90,7 @@ hosts
         {
           imports =
             let
-              roleConfigs = if hostInfo ? role then [ "${paths.osRoles}/${hostInfo.role}" ] else [ ];
+              roleConfigs = if hostInfo ? role then [ "${paths.osRoles}/${hostInfo.role}.nix" ] else [ ];
               darwinConfigs =
                 if !(hostInfo ? darwinConfig) then
                   [ ]

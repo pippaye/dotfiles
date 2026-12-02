@@ -46,7 +46,7 @@ users
             roleConfigs =
               if userInfo ? role then
                 [
-                  "${paths.hmRoles}/${userInfo.role}"
+                  "${paths.hmRoles}/${userInfo.role}.nix"
                 ]
               else
                 [ ];

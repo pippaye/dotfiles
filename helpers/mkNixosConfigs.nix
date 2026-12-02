@@ -42,7 +42,7 @@ hosts
                   ++ [
                     hostInfo.nixosConfig.main
                   ];
-              roleConfigs = if hostInfo ? role then [ "${paths.osRoles}/${hostInfo.role}" ] else [ ];
+              roleConfigs = if hostInfo ? role then [ "${paths.osRoles}/${hostInfo.role}.nix" ] else [ ];
             in
             nixosConfigs ++ roleConfigs;
           config.networking.hostName = hostInfo.hostname;
