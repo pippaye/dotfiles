@@ -45,63 +45,30 @@
   infra.dnsctl = {
     ipv4 = "38.246.237.110";
     domain = "pippaye.top";
-    nginxVirtualHosts = {
+    caddyVirtualHosts = {
       "magpie-web.yuzu" = {
         dnsRecordExt.proxied = false;
-        locations."/" = {
-          proxyPass = "http://127.0.0.1:33430";
-          extraConfig = ''
-            proxy_buffering off;
-            proxy_cache off;
-
-            proxy_read_timeout 600s;
-            proxy_send_timeout 600s;
-            proxy_connect_timeout 60s;
-
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header X-Accel-Buffering "no";
-            chunked_transfer_encoding on;
-          '';
-        };
+        extraConfig = ''
+          reverse_proxy http://127.0.0.1:33430 {
+            flush_interval -1
+          }
+        '';
       };
       "magpie.yuzu" = {
         dnsRecordExt.proxied = false;
-        locations."/" = {
-          proxyPass = "http://127.0.0.1:33425";
-          extraConfig = ''
-            proxy_buffering off;
-            proxy_cache off;
-
-            proxy_read_timeout 600s;
-            proxy_send_timeout 600s;
-            proxy_connect_timeout 60s;
-
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header X-Accel-Buffering "no";
-            chunked_transfer_encoding on;
-          '';
-        };
+        extraConfig = ''
+          reverse_proxy http://127.0.0.1:33425 {
+            flush_interval -1
+          }
+        '';
       };
       "cpa.yuzu" = {
         dnsRecordExt.proxied = false;
-        locations."/" = {
-          proxyPass = "http://127.0.0.1:38001";
-          extraConfig = ''
-            proxy_buffering off;
-            proxy_cache off;
-
-            proxy_read_timeout 600s;
-            proxy_send_timeout 600s;
-            proxy_connect_timeout 60s;
-
-            proxy_http_version 1.1;
-            proxy_set_header Connection "";
-            proxy_set_header X-Accel-Buffering "no";
-            chunked_transfer_encoding on;
-          '';
-        };
+        extraConfig = ''
+          reverse_proxy http://127.0.0.1:38001 {
+            flush_interval -1
+          }
+        '';
       };
     };
   };

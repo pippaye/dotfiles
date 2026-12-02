@@ -20,7 +20,7 @@ rec {
       let
         config = {
           infra.dnsctl = {
-            nginxVirtualHostsProxied = false;
+            caddyVirtualHostsProxied = false;
             domain = "pippaye.top";
             subdomain = "zjucst";
             ipv4 = address;
@@ -55,7 +55,7 @@ rec {
       let
         config = {
           infra.dnsctl = {
-            nginxVirtualHostsProxied = false;
+            caddyVirtualHostsProxied = false;
             domain = "pippaye.top";
             subdomain = "zjucst";
           };

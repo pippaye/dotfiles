@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   meta,
   paths,
@@ -22,77 +23,46 @@
   systemd.services.qbittorrent.serviceConfig.Slice =
     config.osProfiles.features.tproxy.tproxyBypass.sliceName;
 
-  infra.dnsctl.nginxVirtualHosts = {
-    jellyfin = {
-      enableACME = false;
-      useACMEHost = "zjucst.pippaye.top";
-      locations."/" = {
-        proxyPass = "http://localhost:38083";
-      };
-    };
-    calibre = {
-      enableACME = false;
-      useACMEHost = "zjucst.pippaye.top";
-      locations."/" = {
-        proxyPass = "http://localhost:38084";
-      };
-    };
-    sonarr = {
-      enableACME = false;
-      useACMEHost = "zjucst.pippaye.top";
-      locations."/" = {
-        proxyPass = "http://localhost:38085";
-      };
-    };
+  infra.dnsctl.caddyVirtualHosts = {
+    jellyfin.extraConfig = "reverse_proxy http://localhost:38083";
+    calibre.extraConfig = "reverse_proxy http://localhost:38084";
+    sonarr.extraConfig = "reverse_proxy http://localhost:38085";
   };
 
-  services.nginx = {
+  sops.secrets."CF_DNS_TOKEN" = {
+    owner = "caddy";
+    mode = "0400";
+    sopsFile = "${paths.secrets}/api-tokens.yaml";
+  };
+
+  sops.templates."caddy-cloudflare.env" = {
+    owner = "caddy";
+    mode = "0400";
+    content = ''
+      CF_API_TOKEN=${config.sops.placeholder.CF_DNS_TOKEN}
+    '';
+  };
+
+  services.caddy = {
     enable = true;
-    recommendedProxySettings = true;
-    recommendedGzipSettings = true;
-    recommendedOptimisation = true;
-    clientMaxBodySize = "500m";
-
-    virtualHosts."_" = {
-      default = true;
-      rejectSSL = true;
-      extraConfig = ''
-        return 444;
-      '';
+    package = pkgs.caddy.withPlugins {
+      plugins = [ "github.com/caddy-dns/cloudflare@v0.2.2" ];
+      hash = lib.fakeHash;
     };
+    email = meta.me.email;
+    environmentFile = config.sops.templates."caddy-cloudflare.env".path;
+    globalConfig = ''
+      acme_dns cloudflare {env.CF_API_TOKEN}
+    '';
   };
-
-  users.users.nginx.extraGroups = [ "acme" ];
 
   networking.firewall.allowedTCPPorts = [
     80
     443
   ];
-
-  sops.secrets."CF_DNS_TOKEN" = {
-    owner = "acme";
-    mode = "0400";
-    sopsFile = "${paths.secrets}/api-tokens.yaml";
-  };
-
-  sops.templates."acme-cloudflare.env" = {
-    owner = "acme";
-    mode = "0400";
-    content = ''
-      CLOUDFLARE_DNS_API_TOKEN=${config.sops.placeholder.CF_DNS_TOKEN}
-      CLOUDFLARE_ZONE_API_TOKEN=${config.sops.placeholder.CF_DNS_TOKEN}
-    '';
-  };
-
-  security.acme = {
-    acceptTerms = true;
-    defaults.email = meta.me.email;
-    certs."zjucst.pippaye.top" = {
-      domain = "*.zjucst.pippaye.top";
-      dnsProvider = "cloudflare";
-      environmentFile = config.sops.templates."acme-cloudflare.env".path;
-    };
-  };
+  networking.firewall.allowedUDPPorts = [
+    443
+  ];
 
   # services.calibre-web = {
   #   enable = true;

@@ -34,11 +34,6 @@ in
 
   nix.optimise.automatic = false;
 
-  security.acme = {
-    acceptTerms = true;
-    defaults.email = meta.me.email;
-  };
-
   boot.kernel.sysctl = {
     "net.core.default_qdisc" = "fq";
     "net.ipv4.tcp_congestion_control" = "bbr";
@@ -46,24 +41,16 @@ in
     "vm.page-cluster" = 0;
   };
 
-  services.nginx = {
+  services.caddy = {
     enable = true;
-    recommendedProxySettings = true;
-    recommendedTlsSettings = true;
-    recommendedGzipSettings = true;
-    recommendedOptimisation = true;
-
-    virtualHosts."_" = {
-      default = true;
-      rejectSSL = true;
-      extraConfig = ''
-        return 444;
-      '';
-    };
+    email = meta.me.email;
   };
 
   networking.firewall.allowedTCPPorts = [
     80
+    443
+  ];
+  networking.firewall.allowedUDPPorts = [
     443
   ];
 }

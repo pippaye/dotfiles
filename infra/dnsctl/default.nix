@@ -7,22 +7,13 @@
 }:
 let
   inherit (lib)
-    concatStringsSep
-    drop
-    filter
-    hasInfix
     hasPrefix
     hasSuffix
-    listToAttrs
     mapAttrs'
     mkDefault
     mkIf
     mkOption
-    optional
     optionals
-    removeSuffix
-    splitString
-    take
     types
     ;
 
@@ -63,20 +54,14 @@ let
   hostRecordName = qualifyRecordName hostName;
   hostFqdn = if domain == null then null else "${hostRecordName}.${domain}";
 
-  nginxVirtualHostElemType = options.services.nginx.virtualHosts.type.nestedTypes.elemType;
-  nginxVirtualHostSubOptions = builtins.removeAttrs (nginxVirtualHostElemType.getSubOptions [ ]) [
+  caddyVirtualHostElemType = options.services.caddy.virtualHosts.type.nestedTypes.elemType;
+  caddyVirtualHostSubOptions = builtins.removeAttrs (caddyVirtualHostElemType.getSubOptions [ ]) [
     "_module"
   ];
 
-  nginxVirtualHostType = types.attrsOf (
+  caddyVirtualHostType = types.attrsOf (
     types.submodule {
-      options = nginxVirtualHostSubOptions // {
-        forceSSL = nginxVirtualHostSubOptions.forceSSL // {
-          default = nginxVirtualHostsUseSSL;
-        };
-        enableACME = nginxVirtualHostSubOptions.enableACME // {
-          default = nginxVirtualHostsUseSSL;
-        };
+      options = caddyVirtualHostSubOptions // {
         dnsRecordExt = mkOption {
           type = types.attrsOf types.anything;
           default = { };
@@ -122,8 +107,8 @@ let
   };
 
   bindHostnameToIp = cfg.bindHostnameToIp;
-  nginxVirtualHostsProxied = cfg.nginxVirtualHostsProxied;
-  nginxVirtualHostsUseSSL = cfg.nginxVirtualHostsUseSSL;
+  caddyVirtualHostsProxied = cfg.caddyVirtualHostsProxied;
+  caddyVirtualHostsUseSSL = cfg.caddyVirtualHostsUseSSL;
 
   aliasRecordExtra = {
     proxied = false;
@@ -138,29 +123,29 @@ let
 
   expandVirtualHostName =
     name:
-    if fqdnDomain == null then
-      name
-    else if name == "@" then
-      fqdnDomain
-    else
-      "${name}.${fqdnDomain}";
+    let
+      fqdn =
+        if fqdnDomain == null then
+          name
+        else if name == "@" then
+          fqdnDomain
+        else
+          "${name}.${fqdnDomain}";
+    in
+    if caddyVirtualHostsUseSSL then fqdn else "http://${fqdn}";
 
-  expandedNginxVirtualHosts =
-    cfg.nginxVirtualHosts
+  expandedCaddyVirtualHosts =
+    cfg.caddyVirtualHosts
     |> mapAttrs' (
       name: value: {
         name = expandVirtualHostName name;
-        value = {
-          forceSSL = nginxVirtualHostsUseSSL;
-          enableACME = nginxVirtualHostsUseSSL;
-        }
-        // builtins.removeAttrs value [ "dnsRecordExt" ];
+        value = builtins.removeAttrs value [ "dnsRecordExt" ];
       }
     );
 
-  virtualHostNames = cfg.nginxVirtualHosts |> builtins.attrNames;
+  virtualHostNames = cfg.caddyVirtualHosts |> builtins.attrNames;
 
-  getVirtualHostDnsExt = name: cfg.nginxVirtualHosts.${name}.dnsRecordExt or { };
+  getVirtualHostDnsExt = name: cfg.caddyVirtualHosts.${name}.dnsRecordExt or { };
 
   virtualHostRecords =
     virtualHostNames
@@ -168,7 +153,7 @@ let
       name:
       let
         recordExtra = {
-          proxied = nginxVirtualHostsProxied;
+          proxied = caddyVirtualHostsProxied;
         }
         // getVirtualHostDnsExt name;
       in
@@ -214,8 +199,8 @@ in
       default = null;
     };
 
-    nginxVirtualHosts = mkOption {
-      type = nginxVirtualHostType;
+    caddyVirtualHosts = mkOption {
+      type = caddyVirtualHostType;
       default = { };
     };
 
@@ -234,12 +219,12 @@ in
       default = true;
     };
 
-    nginxVirtualHostsProxied = mkOption {
+    caddyVirtualHostsProxied = mkOption {
       type = types.bool;
       default = true;
     };
 
-    nginxVirtualHostsUseSSL = mkOption {
+    caddyVirtualHostsUseSSL = mkOption {
       type = types.bool;
       default = true;
     };
@@ -261,7 +246,7 @@ in
 
     assertions =
       let
-        nginxVirtualHostNames = builtins.attrNames cfg.nginxVirtualHosts;
+        caddyVirtualHostNames = builtins.attrNames cfg.caddyVirtualHosts;
       in
       optionals (cfg.extraRecords != [ ]) [
         {
@@ -271,16 +256,16 @@ in
       ]
       ++ builtins.map (name: {
         assertion = !(hasPrefix "~" name);
-        message = "infra.nginxVirtualHosts only accepts '@' or relative names, regex names are not supported: ${name}";
-      }) nginxVirtualHostNames
+        message = "infra.dnsctl.caddyVirtualHosts only accepts '@' or relative names, regex names are not supported: ${name}";
+      }) caddyVirtualHostNames
       ++ optionals (domain != null) (
         builtins.map (name: {
           assertion = name == "@" || !(name == domain || hasSuffix ".${domain}" name);
-          message = "infra.nginxVirtualHosts must use '@' or relative names, not FQDNs: ${name}";
-        }) nginxVirtualHostNames
+          message = "infra.dnsctl.caddyVirtualHosts must use '@' or relative names, not FQDNs: ${name}";
+        }) caddyVirtualHostNames
       );
 
-    services.nginx.virtualHosts = mkIf (cfg.nginxVirtualHosts != { }) expandedNginxVirtualHosts;
+    services.caddy.virtualHosts = mkIf (cfg.caddyVirtualHosts != { }) expandedCaddyVirtualHosts;
     infra.dnsctl.records = collectedRecords ++ cfg.extraRecords;
   };
 }

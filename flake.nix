@@ -51,7 +51,6 @@
     dnsctl-nix = {
       url = "github:pippaye/dnsctl.nix";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.bun2nix.inputs.systems.follows = "systems";
     };
     lazydc = {
       url = "github:pippaye/lazydc";
