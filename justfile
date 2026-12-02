@@ -3,15 +3,15 @@ mod impure
 default:
     just --list
 
-probe-mirrors *probe_args:
+mirror-probe *probe_args:
     ./scripts/nix-mirror-probe -w -n 3 {{ probe_args }}
 
-[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_probe', long='mirror-probe', value='true')]
 [arg('mirror_top', long='mirror-top')]
-deploy-nixos probe_mirrors="false" mirror_top="3":
+deploy-nixos mirror_probe="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "{{ probe_mirrors }}" = "true" ]; then
+    if [ "{{ mirror_probe }}" = "true" ]; then
       NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
     fi
     if [ -n "${NIX_CONFIG:-}" ]; then
@@ -20,35 +20,35 @@ deploy-nixos probe_mirrors="false" mirror_top="3":
       sudo nixos-rebuild switch --flake "$(pwd)#$(hostname)"
     fi
 
-[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_probe', long='mirror-probe', value='true')]
 [arg('mirror_top', long='mirror-top')]
-deploy-home probe_mirrors="false" mirror_top="3":
+deploy-home mirror_probe="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "{{ probe_mirrors }}" = "true" ]; then
+    if [ "{{ mirror_probe }}" = "true" ]; then
       NIX_CONFIG="$(./scripts/nix-mirror-probe -n "{{ mirror_top }}" --nix-config)"
       export NIX_CONFIG
     fi
     home-manager switch --flake "$(pwd)#$(id -un)@$(hostname)" -b bak
 
-[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_probe', long='mirror-probe', value='true')]
 [arg('mirror_top', long='mirror-top')]
-deploy-both probe_mirrors="false" mirror_top="3":
+deploy-both mirror_probe="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "{{ probe_mirrors }}" = "true" ]; then
+    if [ "{{ mirror_probe }}" = "true" ]; then
       NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
       export NIX_CONFIG
     fi
     just deploy-nixos
     just deploy-home
 
-[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_probe', long='mirror-probe', value='true')]
 [arg('mirror_top', long='mirror-top')]
-deploy-darwin probe_mirrors="false" mirror_top="3":
+deploy-darwin mirror_probe="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
-    if [ "{{ probe_mirrors }}" = "true" ]; then
+    if [ "{{ mirror_probe }}" = "true" ]; then
       NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
     fi
     if [ -n "${NIX_CONFIG:-}" ]; then
