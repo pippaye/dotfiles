@@ -14,6 +14,6 @@
     ]
     ++ lib.optionals isLinux [
       firefox
-      chromium
+      google-chrome
     ];
 }
