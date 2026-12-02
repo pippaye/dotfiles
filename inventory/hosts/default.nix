@@ -37,6 +37,7 @@
     tags = [
       "nixos"
       "vps"
+      "oversea"
     ];
     nixosConfig = ./nixos/lime;
   };
@@ -46,6 +47,7 @@
     tags = [
       "nixos"
       "vps"
+      "oversea"
     ];
     nixosConfig = ./nixos/yuzu;
   };

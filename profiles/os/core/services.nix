@@ -1,7 +1,11 @@
 {
   lib,
+  hostInfo ? { },
   ...
 }:
+let
+  isOversea = builtins.elem "oversea" (hostInfo.tags or [ ]);
+in
 {
   networking = {
     nftables.enable = lib.mkDefault true;
@@ -14,7 +18,7 @@
 
   services.timesyncd = {
     enable = lib.mkDefault true;
-    servers = [
+    servers = lib.mkIf (!isOversea) [
       "ntp.aliyun.com"
       "ntp.tencent.com"
       "ntp.ntsc.ac.cn"
