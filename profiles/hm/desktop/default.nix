@@ -1,12 +1,11 @@
 {
   imports = [
-    ./niri
-    ./swaylock_swayidle.nix
+    ./apps.nix
+    ./preferences.nix
+    ./niri.nix
+    ./swaylock-swayidle.nix
     ./awww.nix
     ./waybar
-    ./wlogout
-    ./clipboard.nix
-    ./file-manager.nix
     ./fuzzel.nix
     ./input-method.nix
     ./swaync.nix

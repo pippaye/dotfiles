@@ -5,9 +5,9 @@ in
 {
   imports = [
     "${hmQuirks}/github-access-limits.nix"
-    "${hmProfiles}/common"
-    "${hmProfiles}/nix/sops.nix"
-    "${hmProfiles}/features/development"
+    "${hmProfiles}/common.nix"
+    "${hmProfiles}/sops.nix"
+    "${hmProfiles}/dev"
     "${infra}/ssh"
   ];
 }

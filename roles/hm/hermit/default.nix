@@ -5,16 +5,11 @@ in
 {
   imports = [
     "${hmQuirks}/github-access-limits.nix"
-    "${hmProfiles}/common"
-    "${hmProfiles}/nix/sops.nix"
-    "${hmProfiles}/features/development"
-    "${hmProfiles}/features/downloading/bittorrent.nix"
-    "${hmProfiles}/features/downloading/aria2.nix"
-    "${hmProfiles}/features/gaming/minecraft.nix"
-    "${hmProfiles}/features/knowledge"
-    "${hmProfiles}/features/llms/codex"
-    "${hmProfiles}/features/viewers/mpv"
-    # FIX "${hmProfiles}/features/viewers/zathura.nix"
+    "${hmProfiles}/common.nix"
+    "${hmProfiles}/sops.nix"
+    "${hmProfiles}/tools.nix"
+    "${hmProfiles}/dev"
+    "${hmProfiles}/mpv"
     "${infra}/ssh"
   ];
   hmProfiles.dev.daily = true;

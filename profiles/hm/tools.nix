@@ -1,6 +1,8 @@
 { pkgs, ... }:
 {
   home.packages = with pkgs; [
-    tigervnc
+    aria2
+    ariang
+    pi
   ];
 }

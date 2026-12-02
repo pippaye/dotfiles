@@ -28,7 +28,7 @@ in
     else if isDarwin then
       "/Users/${userInfo.username}"
     else
-      throw "profiles/hm/common/default.nix: Unsupported platform"
+      throw "profiles/hm/common.nix: Unsupported platform"
   );
   home.sessionPath = [
     "$HOME/.local/bin"

@@ -1,6 +1,6 @@
 { paths, ... }:
 let
-  inherit (paths) osProfiles hmProfiles;
+  inherit (paths) osProfiles;
 in
 {
   imports = [
@@ -8,7 +8,7 @@ in
     "${osProfiles}/preferences/std"
     "${osProfiles}/utils/std"
     "${osProfiles}/nix/garbage-collector.nix"
-    "${hmProfiles}/features/integration/kdeconnect/expose-ports.nix"
+    "${osProfiles}/features/kdeconnect.nix"
     # "${osProfiles}/features/downloading/aria2.nix"
     "${osProfiles}/desktop"
     "${osProfiles}/features/development/wireshark.nix"

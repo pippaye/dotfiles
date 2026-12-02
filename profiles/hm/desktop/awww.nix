@@ -1,6 +1,6 @@
 { pkgs, paths, ... }:
 let
-  changeWallpaper = "${paths.hmProfiles}/features/development/scripts/change-wallpaper.sh";
+  changeWallpaper = "${paths.hmProfiles}/dev/scripts/change-wallpaper";
 in
 {
   home.packages = with pkgs; [

@@ -21,13 +21,13 @@ in
 
   imports = [
     ./cli
-    ./code
-    ./git
-    ./kitty
-    ./neovim
-    ./ssh
+    ./code.nix
+    ./git.nix
+    ./kitty.nix
+    ./neovim.nix
+    ./ssh.nix
     ./zsh
-    ./dnsctl
+    ./dnsctl.nix
     ./scripts
     ./python.nix
   ];
