@@ -1,6 +1,6 @@
 {
   paths,
-  me,
+  meta,
   ...
 }:
 let
@@ -36,7 +36,7 @@ in
 
   security.acme = {
     acceptTerms = true;
-    defaults.email = me.email;
+    defaults.email = meta.me.email;
   };
 
   boot.kernel.sysctl = {

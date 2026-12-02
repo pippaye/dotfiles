@@ -1,6 +1,7 @@
 {
-  paths,
   pkgs,
+  outputs,
+  meta,
   userInfo,
   inputs,
   lib,
@@ -8,15 +9,17 @@
   isDarwin,
   ...
 }:
-let
-  inherit (paths) sharedProfiles;
-in
 {
   imports = [
-    "${sharedProfiles}/nix-settings/nixpkgs.nix"
     inputs.nur.modules.homeManager.default
   ];
-  home.stateVersion = import "${sharedProfiles}/nix-settings/state-version.nix";
+
+  nixpkgs = {
+    config = meta.nixpkgsConfig;
+    overlays = builtins.attrValues outputs.overlays;
+  };
+
+  home.stateVersion = meta.stateVersion;
   home.packages = with pkgs; [
     home-manager
   ];

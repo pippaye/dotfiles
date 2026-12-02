@@ -99,7 +99,6 @@
           myPackages = "${root}/packages";
           osProfiles = "${root}/profiles/os";
           hmProfiles = "${root}/profiles/hm";
-          sharedProfiles = "${root}/profiles/shared";
           myOverlays = "${root}/overlays";
           osRoles = "${root}/roles/os";
           hmRoles = "${root}/roles/hm";
@@ -108,12 +107,12 @@
           infra = "${root}/infra";
         };
         helpers = import ./helpers specialArgs;
-        me = import ./me;
+        meta = import ./meta.nix;
         inventory = import ./inventory specialArgs;
         outputs = self;
         inherit specialArgs;
       };
-      inherit (specialArgs) helpers inventory;
+      inherit (specialArgs) helpers inventory meta;
       supportedSystems = import inputs.systems;
     in
     (flake-utils.lib.eachSystem supportedSystems (
@@ -121,10 +120,7 @@
       let
         pkgs = import nixpkgs {
           inherit system;
-          config = {
-            allowUnfree = true;
-            allowBroken = true;
-          };
+          config = meta.nixpkgsConfig;
         };
       in
       {

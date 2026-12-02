@@ -1,7 +1,7 @@
 {
   config,
   pkgs,
-  me,
+  meta,
   paths,
   ...
 }:
@@ -86,7 +86,7 @@
 
   security.acme = {
     acceptTerms = true;
-    defaults.email = me.email;
+    defaults.email = meta.me.email;
     certs."zjucst.pippaye.top" = {
       domain = "*.zjucst.pippaye.top";
       dnsProvider = "cloudflare";

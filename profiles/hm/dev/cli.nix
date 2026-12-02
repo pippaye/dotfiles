@@ -3,7 +3,7 @@
   lib,
   config,
   paths,
-  me,
+  meta,
   ...
 }:
 let
@@ -88,7 +88,7 @@ in
         lfs.enable = true;
         settings = {
           user = {
-            inherit (me) name email;
+            inherit (meta.me) name email;
           };
           merge = {
             conflictStyle = "zdiff3";
