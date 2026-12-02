@@ -123,16 +123,15 @@ in
   };
 
   config = {
-    home.packages =
-      [
-        python
-      ]
-      ++ lib.optionals isFull [
-        pkgs.uv
-      ]
-      ++ lib.optionals isDaily [
-        # 让 PyMuPDF 通过 PATH 上的 tesseract 找到 OCR 模型。
-        tesseract
-      ];
+    home.packages = [
+      python
+    ]
+    ++ lib.optionals isFull [
+      pkgs.uv
+    ]
+    ++ lib.optionals isDaily [
+      # 让 PyMuPDF 通过 PATH 上的 tesseract 找到 OCR 模型。
+      tesseract
+    ];
   };
 }
