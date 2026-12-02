@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import pathlib
+import re
 import ssl
 import sys
 import time
@@ -13,6 +15,11 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Sequence
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+DEFAULT_NIX_FILE = REPO_ROOT / "profiles/os/core/nix.nix"
+MARKER_BEGIN = "# BEGIN nix-mirror-probe"
+MARKER_END = "# END nix-mirror-probe"
 
 DEFAULT_MIRRORS: list[tuple[str, str]] = [
     ("ustc", "https://mirrors.ustc.edu.cn/nix-channels/store"),
@@ -176,6 +183,31 @@ def render_table(results: Sequence[ProbeResult], use_color: bool) -> str:
     return "\n".join(lines)
 
 
+def update_nix_file(nix_file: pathlib.Path, mirror_urls: Sequence[str]) -> bool:
+    if not nix_file.is_file():
+        raise FileNotFoundError(f"target file not found: {nix_file}")
+
+    content = nix_file.read_text(encoding="utf-8")
+    pattern = re.compile(
+        rf"^(?P<indent>[ \t]*){re.escape(MARKER_BEGIN)}\n.*?^(?P=indent){re.escape(MARKER_END)}",
+        re.MULTILINE | re.DOTALL,
+    )
+    match = pattern.search(content)
+    if not match:
+        raise ValueError(
+            f"markers '{MARKER_BEGIN}' / '{MARKER_END}' not found in {nix_file}"
+        )
+
+    indent = match.group("indent")
+    body_lines = [f'{indent}"{url}"' for url in mirror_urls]
+    replacement = "\n".join([f"{indent}{MARKER_BEGIN}", *body_lines, f"{indent}{MARKER_END}"])
+    new_content = content[: match.start()] + replacement + content[match.end() :]
+    if new_content == content:
+        return False
+    nix_file.write_text(new_content, encoding="utf-8")
+    return True
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="nix-mirror-probe",
@@ -217,7 +249,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--top",
         type=int,
         default=0,
-        help="在 --urls / --nix-config / --export 模式下仅保留前 N 个可用源（默认保留 nixos-official 兜底，其余取最快的 N-1 个）",
+        help="在 --urls / --nix-config / --export / --write 模式下仅保留前 N 个可用源（默认保留 nixos-official 兜底，其余取最快的 N-1 个）",
+    )
+    p.add_argument(
+        "-w",
+        "--write",
+        action="store_true",
+        help="将选中的国内镜像源写回 profiles/os/core/nix.nix（保留 cache.nixos.org 兜底）",
+    )
+    p.add_argument(
+        "--nix-file",
+        type=pathlib.Path,
+        default=DEFAULT_NIX_FILE,
+        metavar="PATH",
+        help=f"配合 --write 指定要更新的 Nix 文件（默认: {DEFAULT_NIX_FILE}）",
     )
 
     fmt = p.add_mutually_exclusive_group()
@@ -276,6 +321,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     sorted_results = sort_results(results)
     healthy = [r for r in sorted_results if r.healthy]
     selected = select_mirrors(healthy, args.top, keep_official=not args.no_official)
+
+    if args.write:
+        mirror_urls = [r.url for r in selected if r.name != "nixos-official"]
+        if not mirror_urls:
+            print("nix-mirror-probe: no healthy non-official mirrors to write", file=sys.stderr)
+            return 1
+        try:
+            changed = update_nix_file(args.nix_file, mirror_urls)
+        except Exception as e:  # noqa: BLE001
+            print(f"nix-mirror-probe: failed to update {args.nix_file}: {e}", file=sys.stderr)
+            return 1
+        status_msg = "updated" if changed else "unchanged"
+        print(
+            f"nix-mirror-probe: {status_msg} {args.nix_file} with {len(mirror_urls)} mirror(s):",
+            file=sys.stderr,
+        )
+        for url in mirror_urls:
+            print(f"  - {url}", file=sys.stderr)
 
     if args.json:
         payload = [

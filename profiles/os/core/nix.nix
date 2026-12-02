@@ -31,9 +31,9 @@ in
       ];
       substituters =
         lib.optionals (!isOversea) [
+          # BEGIN nix-mirror-probe
           "https://mirrors.ustc.edu.cn/nix-channels/store"
-          # "https://mirror.sjtu.edu.cn/nix-channels/store"
-          # "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store"
+          # END nix-mirror-probe
         ]
         ++ [
           "https://cache.nixos.org"
