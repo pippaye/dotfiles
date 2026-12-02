@@ -33,6 +33,7 @@ in
         lib.optionals (!isOversea) [
           # BEGIN nix-mirror-probe
           "https://mirrors.ustc.edu.cn/nix-channels/store"
+          "https://mirror.nju.edu.cn/nix-channels/store"
           # END nix-mirror-probe
         ]
         ++ [
