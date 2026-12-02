@@ -128,7 +128,7 @@
         };
       in
       {
-        formatter = pkgs.nixfmt;
+        formatter = pkgs.nixfmt-tree;
         packages = import ./packages { inherit pkgs inputs; };
       }
     ))
