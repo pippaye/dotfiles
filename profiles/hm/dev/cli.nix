@@ -67,6 +67,8 @@ in
           pnpm
           playwright-mcp
           mcp-nixos
+          # Media downloaders
+          yt-dlp
         ];
 
       # Git & Delta
