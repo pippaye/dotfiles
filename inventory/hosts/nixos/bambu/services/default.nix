@@ -47,7 +47,7 @@
     enable = true;
     package = pkgs.caddy.withPlugins {
       plugins = [ "github.com/caddy-dns/cloudflare@v0.2.2" ];
-      hash = lib.fakeHash;
+      hash = "sha256-+cxpEgSBt1CHSd6TppCMmvZVZEUkJrBF0fpnKcEfhbs=";
     };
     email = meta.me.email;
     environmentFile = config.sops.templates."caddy-cloudflare.env".path;
