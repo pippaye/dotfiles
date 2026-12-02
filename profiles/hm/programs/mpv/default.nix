@@ -6,7 +6,7 @@
 }:
 {
   programs.mpv = {
-    # FIXIT
+    # macOS GUI managed by impure/brew; HM still deploys config & yt-dlp
     enable = isLinux;
     package = pkgs.mpv.override {
       mpv-unwrapped = pkgs.mpv-unwrapped.override {

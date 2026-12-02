@@ -1,4 +1,8 @@
 {
+  # Dock
+  system.defaults.dock.autohide = true;
+
+  # Keyboard
   system.keyboard = {
     enableKeyMapping = true;
     userKeyMapping = [

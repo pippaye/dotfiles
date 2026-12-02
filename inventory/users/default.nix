@@ -10,7 +10,6 @@ _: {
     role = "hermit";
     tags = [ "daily" ];
     sshPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKl8IkGvU1g8lv/r+RtRVXXmtlW0XNac5zQrRgZ3RCij ashenye@lap01-macm4-mume";
-    hmConfig = ./home-manager/mume.nix;
   };
   "ashenye@bambu" = {
     role = "dog";

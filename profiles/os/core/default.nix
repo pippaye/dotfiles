@@ -1,11 +1,15 @@
+{ lib, isLinux, ... }:
 {
-  imports = [
-    ./base.nix
-    ./services.nix
-    ./nix.nix
-    ./nur.nix
-    ./sops.nix
-    ./utils.nix
-    ./preferences.nix
-  ];
+  imports =
+    [
+      ./nix.nix
+      ./preferences.nix
+      ./utils.nix
+    ]
+    ++ lib.optionals isLinux [
+      ./base.nix
+      ./services.nix
+      ./nur.nix
+      ./sops.nix
+    ];
 }

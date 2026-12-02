@@ -33,4 +33,14 @@ in
   home.sessionPath = [
     "$HOME/.local/bin"
   ];
+  home.sessionVariables = {
+    EDITOR = lib.mkDefault "nvim";
+    VISUAL = lib.mkDefault "nvim";
+    # XDG Base Directory Specification
+    XDG_BIN_HOME = lib.mkDefault "$HOME/.local/bin";
+    XDG_DATA_HOME = lib.mkDefault "$HOME/.local/share";
+    XDG_CONFIG_HOME = lib.mkDefault "$HOME/.config";
+    XDG_CACHE_HOME = lib.mkDefault "$HOME/.cache";
+    XDG_STATE_HOME = lib.mkDefault "$HOME/.local/state";
+  };
 }

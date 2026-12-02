@@ -1,8 +1,8 @@
+{ pkgs, ... }:
 {
-  imports = [
-    ./dock.nix
-    ./keyboard.nix
-    ./users.nix
-    ./home-manager.nix
-  ];
+  users.users."ashenye" = {
+    shell = pkgs.zsh;
+    home = "/Users/ashenye";
+  };
+  system.primaryUser = "ashenye";
 }

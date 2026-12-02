@@ -5,10 +5,8 @@ let
 in
 {
   imports = [
-    "${osProfiles}/core/nix.nix"
-    "${osProfiles}/core/preferences.nix"
-    "${osProfiles}/core/utils.nix"
+    "${osProfiles}/core"
     "${osProfiles}/core/nix-index.nix"
-    ./adhoc.nix
+    "${osProfiles}/darwin"
   ];
 }
