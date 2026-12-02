@@ -1,3 +1,4 @@
 /.cache/
 /result
 /.codex
+__pycache__
