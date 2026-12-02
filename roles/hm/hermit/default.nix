@@ -7,10 +7,10 @@ in
     "${hmQuirks}/github-access-limits.nix"
     "${hmProfiles}/common.nix"
     "${hmProfiles}/sops.nix"
-    "${hmProfiles}/shell"
     "${hmProfiles}/dev"
-    "${hmProfiles}/daily.nix"
+    "${hmProfiles}/kitty.nix"
     "${hmProfiles}/mpv"
     "${infra}/ssh"
   ];
+  hmProfiles.dev.tier = "daily";
 }

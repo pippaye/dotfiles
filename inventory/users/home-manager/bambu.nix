@@ -1,8 +1,6 @@
-{ pkgs, paths, ... }:
+{ pkgs, ... }:
 {
-  imports = [
-    "${paths.hmProfiles}/dev"
-  ];
+  hmProfiles.dev.tier = "full";
   home.packages = with pkgs; [
     my-pkgs.lazydc
   ];
