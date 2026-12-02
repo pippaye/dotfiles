@@ -13,7 +13,7 @@ in
       lanInterface = macvlanIface;
       lanAddress = "192.168.231.1";
     })
-    "${paths.osProfiles}/features/networking/tproxy"
+    "${paths.osProfiles}/networking/tproxy"
   ];
 
   osProfiles.features.tproxy = {

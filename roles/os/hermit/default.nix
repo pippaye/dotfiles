@@ -5,11 +5,10 @@ let
 in
 {
   imports = [
-    "${osProfiles}/common/nix-settings/nix.nix"
-    "${osProfiles}/preferences/std"
-    "${osProfiles}/utils/std"
-    "${osProfiles}/nix/garbage-collector.nix"
-    "${osProfiles}/nix/nix-index.nix"
+    "${osProfiles}/core/nix.nix"
+    "${osProfiles}/core/preferences.nix"
+    "${osProfiles}/core/utils.nix"
+    "${osProfiles}/core/nix-index.nix"
     ./adhoc.nix
   ];
 }

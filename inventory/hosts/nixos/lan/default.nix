@@ -6,8 +6,8 @@ in
   imports = [
     "${osProfiles}/hardware/nvidia-daily.nix"
     "${osProfiles}/hardware/xm5.nix"
-    "${osProfiles}/features/streaming/sunshine.nix"
-    "${osProfiles}/features/gaming/steam.nix"
+    "${osProfiles}/programs/sunshine.nix"
+    "${osProfiles}/programs/steam.nix"
     "${infra}/remote-builder/server.nix"
     "${infra}/remote-deploy/deployee.nix"
     ./disko.nix

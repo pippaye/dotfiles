@@ -66,7 +66,7 @@ inventory/hosts/nixos/${HOST_ID}/
 {
   imports = [
     "${infra}/remote-deploy/deployee.nix"
-    "${osProfiles}/vps"
+    "${osProfiles}/networking/vps.nix"
     ./hardware-configuration.nix
     ./fine-tuning.nix
     ./networking.nix

@@ -94,7 +94,7 @@ sops updatekeys ${SECRETS_FILE}
 - [ ] Add user entry to `inventory/users/default.nix`.
 - [ ] Create `inventory/users/home-manager/${HOST_ID}.nix` if needed.
 - [ ] Add SSH config stub at `inventory/users/ssh-configs/${HOST_ID}.nix`.
-- [ ] Enable user-side SOPS (via HM profile import or by adding `profiles/hm/sops.nix`).
+- [ ] Enable user-side SOPS (via HM profile import or by adding `profiles/hm/core/sops.nix`).
 - [ ] User SOPS key pipeline (copy/paste):
 ```bash
 ssh root@${HOST_IP} "install -d -m 0700 -o ${USER} -g users /home/${USER}/.config/sops/age"

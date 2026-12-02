@@ -4,9 +4,6 @@ let
 in
 {
   imports = [
-    "${osProfiles}/common"
-    "${osProfiles}/preferences/std"
-    "${osProfiles}/utils/std"
-    "${osProfiles}/nix/garbage-collector.nix"
+    "${osProfiles}/core"
   ];
 }
