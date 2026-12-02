@@ -18,5 +18,6 @@
     gh
     tmux
     texliveFull
+    typst
   ];
 }
