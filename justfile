@@ -3,14 +3,51 @@ mod impure
 default:
     just --list
 
-deploy-nixos:
-    sudo nixos-rebuild switch --flake $(pwd)#$(hostname)
-deploy-home:
-    home-manager switch --flake "$(pwd)#$(id -un)@$(hostname)" -b bak
-deploy-both: deploy-nixos deploy-home
+probe-mirrors top="3":
+    ./scripts/nix-mirror-probe -w -n {{ top }}
 
-deploy-darwin:
-    sudo darwin-rebuild switch
+deploy-nixos probe="1" top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${NIX_CONFIG:-}" ] && [ "{{ probe }}" != "0" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ top }}" --nix-config)"
+    fi
+    if [ -n "${NIX_CONFIG:-}" ]; then
+      sudo env "NIX_CONFIG=$NIX_CONFIG" nixos-rebuild switch --flake "$(pwd)#$(hostname)"
+    else
+      sudo nixos-rebuild switch --flake "$(pwd)#$(hostname)"
+    fi
+
+deploy-home probe="1" top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${NIX_CONFIG:-}" ] && [ "{{ probe }}" != "0" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -n "{{ top }}" --nix-config)"
+      export NIX_CONFIG
+    fi
+    home-manager switch --flake "$(pwd)#$(id -un)@$(hostname)" -b bak
+
+deploy-both probe="1" top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${NIX_CONFIG:-}" ] && [ "{{ probe }}" != "0" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ top }}" --nix-config)"
+      export NIX_CONFIG
+    fi
+    just deploy-nixos probe=0
+    just deploy-home probe=0
+
+deploy-darwin probe="1" top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${NIX_CONFIG:-}" ] && [ "{{ probe }}" != "0" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ top }}" --nix-config)"
+    fi
+    if [ -n "${NIX_CONFIG:-}" ]; then
+      sudo env "NIX_CONFIG=$NIX_CONFIG" darwin-rebuild switch
+    else
+      sudo darwin-rebuild switch
+    fi
 
 check-nixpkgs-stable:
     #!/usr/bin/env bash
@@ -48,5 +85,4 @@ get-host-age-key:
     @sudo grep '^AGE-SECRET-KEY' /var/lib/sops-nix/keys.txt
 
 fmt:
-    nix fmt **/*.nix
-
+    nix fmt .
