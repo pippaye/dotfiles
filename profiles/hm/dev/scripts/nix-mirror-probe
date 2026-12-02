@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""nix-mirror-probe - 并发探测 Nix 二进制缓存镜像源可用度并按可用度与延迟排序."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Sequence
+
+DEFAULT_MIRRORS: list[tuple[str, str]] = [
+    ("ustc", "https://mirrors.ustc.edu.cn/nix-channels/store"),
+    ("tuna", "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store"),
+    ("bfsu", "https://mirrors.bfsu.edu.cn/nix-channels/store"),
+    ("sjtu", "https://mirror.sjtu.edu.cn/nix-channels/store"),
+    ("nju", "https://mirror.nju.edu.cn/nix-channels/store"),
+    ("sustech", "https://mirrors.sustech.edu.cn/nix-channels/store"),
+    ("iscas", "https://mirror.iscas.ac.cn/nix-channels/store"),
+    ("nixos-official", "https://cache.nixos.org"),
+]
+
+EXTRA_MIRRORS: list[tuple[str, str]] = [
+    ("nix-community", "https://nix-community.cachix.org"),
+]
+
+
+@dataclass
+class ProbeResult:
+    name: str
+    url: str
+    ok_count: int
+    total_rounds: int
+    avg_ms: float | None
+    min_ms: float | None
+    last_error: str | None
+
+    @property
+    def availability(self) -> float:
+        return self.ok_count / self.total_rounds if self.total_rounds else 0.0
+
+    @property
+    def healthy(self) -> bool:
+        return self.ok_count > 0
+
+
+def probe_once(url: str, timeout: float, ssl_ctx: ssl.SSLContext) -> tuple[bool, float, str | None]:
+    target = f"{url.rstrip('/')}/nix-cache-info"
+    req = urllib.request.Request(
+        target,
+        headers={
+            "User-Agent": "nix-mirror-probe/1.0",
+            "Cache-Control": "no-cache",
+        },
+        method="GET",
+    )
+    start = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read(1024).decode("utf-8", errors="replace")
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            if status != 200:
+                return False, elapsed_ms, f"HTTP {status}"
+            if "StoreDir:" not in body:
+                return False, elapsed_ms, "invalid nix-cache-info"
+            return True, elapsed_ms, None
+    except urllib.error.HTTPError as e:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return False, elapsed_ms, f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        reason = e.reason
+        if isinstance(reason, TimeoutError):
+            return False, elapsed_ms, "timeout"
+        return False, elapsed_ms, str(reason)
+    except TimeoutError:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return False, elapsed_ms, "timeout"
+    except Exception as e:  # noqa: BLE001
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return False, elapsed_ms, f"{type(e).__name__}: {e}"
+
+
+def probe_mirror(name: str, url: str, rounds: int, timeout: float, ssl_ctx: ssl.SSLContext) -> ProbeResult:
+    latencies: list[float] = []
+    last_error: str | None = None
+    for _ in range(rounds):
+        ok, elapsed_ms, err = probe_once(url, timeout, ssl_ctx)
+        if ok:
+            latencies.append(elapsed_ms)
+        else:
+            last_error = err
+    avg_ms = (sum(latencies) / len(latencies)) if latencies else None
+    min_ms = min(latencies) if latencies else None
+    return ProbeResult(
+        name=name,
+        url=url,
+        ok_count=len(latencies),
+        total_rounds=rounds,
+        avg_ms=avg_ms,
+        min_ms=min_ms,
+        last_error=last_error,
+    )
+
+
+def sort_results(results: Sequence[ProbeResult]) -> list[ProbeResult]:
+    return sorted(
+        results,
+        key=lambda r: (
+            -r.availability,
+            r.avg_ms if r.avg_ms is not None else float("inf"),
+            r.name,
+        ),
+    )
+
+
+def colorize(text: str, code: str, use_color: bool) -> str:
+    if not use_color:
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def render_table(results: Sequence[ProbeResult], use_color: bool) -> str:
+    lines: list[str] = []
+    header = f"{'RANK':<4}  {'NAME':<15}  {'AVAIL':<7}  {'AVG':>8}  {'MIN':>8}  {'URL / ERROR'}"
+    lines.append(colorize(header, "1", use_color))
+    lines.append("-" * len(header))
+
+    for idx, r in enumerate(results, start=1):
+        avail_str = f"{r.ok_count}/{r.total_rounds}"
+        if r.ok_count == r.total_rounds:
+            avail_colored = colorize(f"{avail_str:<7}", "32", use_color)
+        elif r.ok_count > 0:
+            avail_colored = colorize(f"{avail_str:<7}", "33", use_color)
+        else:
+            avail_colored = colorize(f"{avail_str:<7}", "31", use_color)
+
+        avg_str = f"{r.avg_ms:6.0f}ms" if r.avg_ms is not None else f"{'-':>8}"
+        min_str = f"{r.min_ms:6.0f}ms" if r.min_ms is not None else f"{'-':>8}"
+
+        tail = r.url
+        if not r.healthy and r.last_error:
+            tail = f"{r.url}  ({colorize(r.last_error, '31', use_color)})"
+        elif r.last_error:
+            tail = f"{r.url}  ({colorize(r.last_error, '33', use_color)})"
+
+        lines.append(f"{idx:<4}  {r.name:<15}  {avail_colored}  {avg_str:>8}  {min_str:>8}  {tail}")
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="nix-mirror-probe",
+        description="并发探测 Nix 二进制缓存镜像源可用度（验证 /nix-cache-info），并按可用度与延迟排序。",
+    )
+    p.add_argument(
+        "-r",
+        "--rounds",
+        type=int,
+        default=2,
+        help="每个镜像源探测次数（默认: 2）",
+    )
+    p.add_argument(
+        "-t",
+        "--timeout",
+        type=float,
+        default=5.0,
+        help="单次请求超时秒数（默认: 5.0）",
+    )
+    p.add_argument(
+        "--include-cachix",
+        action="store_true",
+        help="额外探测第三方缓存（nix-community.cachix.org）",
+    )
+    p.add_argument(
+        "--no-official",
+        action="store_true",
+        help="排除官方源 https://cache.nixos.org",
+    )
+    p.add_argument(
+        "--mirror",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="追加自定义镜像 URL（可重复传入）",
+    )
+    p.add_argument(
+        "-n",
+        "--top",
+        type=int,
+        default=0,
+        help="在 --urls / --nix-config / --export 模式下仅保留前 N 个可用源（默认: 全部可用源）",
+    )
+
+    fmt = p.add_mutually_exclusive_group()
+    fmt.add_argument(
+        "--urls",
+        action="store_true",
+        help="仅输出可用镜像 URL（每行一个，按排序）",
+    )
+    fmt.add_argument(
+        "--nix-config",
+        action="store_true",
+        help="输出可直接赋给 NIX_CONFIG 的字符串（substituters = ...）",
+    )
+    fmt.add_argument(
+        "--export",
+        action="store_true",
+        help="输出 shell export 语句（可直接 eval \"$(nix-mirror-probe --export)\"）",
+    )
+    fmt.add_argument(
+        "--json",
+        action="store_true",
+        help="以 JSON 格式输出完整探测结果",
+    )
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.rounds < 1:
+        print("nix-mirror-probe: --rounds must be >= 1", file=sys.stderr)
+        return 2
+    if args.timeout <= 0:
+        print("nix-mirror-probe: --timeout must be > 0", file=sys.stderr)
+        return 2
+
+    mirrors: list[tuple[str, str]] = [
+        (name, url)
+        for name, url in DEFAULT_MIRRORS
+        if not (args.no_official and name == "nixos-official")
+    ]
+    if args.include_cachix:
+        mirrors.extend(EXTRA_MIRRORS)
+    for i, url in enumerate(args.mirror, start=1):
+        mirrors.append((f"custom-{i}", url))
+
+    ssl_ctx = ssl.create_default_context()
+    results: list[ProbeResult] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(mirrors) or 1) as pool:
+        futs = [
+            pool.submit(probe_mirror, name, url, args.rounds, args.timeout, ssl_ctx)
+            for name, url in mirrors
+        ]
+        for fut in concurrent.futures.as_completed(futs):
+            results.append(fut.result())
+
+    sorted_results = sort_results(results)
+    healthy = [r for r in sorted_results if r.healthy]
+    selected = healthy[: args.top] if args.top > 0 else healthy
+
+    if args.json:
+        payload = [
+            {
+                "rank": idx,
+                "name": r.name,
+                "url": r.url,
+                "ok": r.ok_count,
+                "rounds": r.total_rounds,
+                "availability": round(r.availability, 4),
+                "avg_ms": round(r.avg_ms, 2) if r.avg_ms is not None else None,
+                "min_ms": round(r.min_ms, 2) if r.min_ms is not None else None,
+                "error": r.last_error,
+            }
+            for idx, r in enumerate(sorted_results, start=1)
+        ]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0 if healthy else 1
+
+    if args.urls:
+        for r in selected:
+            print(r.url)
+        return 0 if selected else 1
+
+    if args.nix_config:
+        if not selected:
+            print("nix-mirror-probe: no healthy mirrors found", file=sys.stderr)
+            return 1
+        print(f"substituters = {' '.join(r.url for r in selected)}")
+        return 0
+
+    if args.export:
+        if not selected:
+            print("nix-mirror-probe: no healthy mirrors found", file=sys.stderr)
+            return 1
+        urls = " ".join(r.url for r in selected)
+        print(f'export NIX_CONFIG="substituters = {urls}"')
+        return 0
+
+    use_color = sys.stdout.isatty()
+    print(render_table(sorted_results, use_color))
+    return 0 if healthy else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
