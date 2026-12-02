@@ -37,6 +37,7 @@ in
           fzf
           rclone
           sshpass
+          tmux
         ]
         ++ lib.optionals isFull [
           # Dev / server CLI (full)
@@ -47,7 +48,6 @@ in
           glow
           ast-grep
           gh
-          tmux
         ]
         ++ lib.optionals isDaily [
           # Daily workstation / media & document tools (daily)
