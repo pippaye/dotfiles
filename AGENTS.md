@@ -4,9 +4,8 @@
 - `flake.nix` is the entry point for NixOS, Darwin, and Home Manager outputs.
 - The NixOS/Home Manager modules are organized as three layers:
   - `modules/{os,hm}` expose configuration for custom modules for NixOS/Home Manager
-  - `profiles/{os,hm}` contains specific configuration for NixOS/Darwin and Home Manager
+  - `profiles/{os,hm}` contains specific configuration (including `quirks/`) for NixOS/Darwin and Home Manager
   - `roles/{os,hm}` organize NixOS/Home Manager profiles into composition
-  - `quirks/{os,hm}` contains workaroud configuration for NixOS/Home Manager
 - `packages/` and `overlays/` define custom Nix packages and overlays consumed by the flake.
 - `inventory/` stores host/user inventory data; `infra/` contains deployment helpers; `helpers/` holds reusable Nix utilities.
 - `secrets/` stores SOPS-encrypted material; `docs/` and `trash/` hold notes and archived items.

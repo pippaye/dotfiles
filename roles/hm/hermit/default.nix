@@ -1,10 +1,10 @@
 { paths, ... }:
 let
-  inherit (paths) hmProfiles hmQuirks infra;
+  inherit (paths) hmProfiles infra;
 in
 {
   imports = [
-    "${hmQuirks}/github-access-limits.nix"
+    "${hmProfiles}/quirks/github-access-limits.nix"
     "${hmProfiles}/core"
     "${hmProfiles}/dev"
     "${hmProfiles}/programs/kitty.nix"

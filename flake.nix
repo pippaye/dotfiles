@@ -102,8 +102,6 @@
           myOverlays = "${root}/overlays";
           osRoles = "${root}/roles/os";
           hmRoles = "${root}/roles/hm";
-          osQuirks = "${root}/quirks/os";
-          hmQuirks = "${root}/quirks/hm";
           infra = "${root}/infra";
         };
         helpers = import ./helpers specialArgs;

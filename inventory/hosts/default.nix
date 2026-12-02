@@ -13,8 +13,8 @@
     nixosConfig = {
       main = ./nixos/lan;
       extra = [
-        "${paths.osQuirks}/fix-fn-keys.nix"
-        "${paths.osQuirks}/fix-fcitx5-svg-show-nothing.nix"
+        "${paths.osProfiles}/quirks/fix-fn-keys.nix"
+        "${paths.osProfiles}/quirks/fix-fcitx5-svg-show-nothing.nix"
       ];
     };
   };
