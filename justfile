@@ -6,47 +6,56 @@ default:
 probe-mirrors *probe_args:
     ./scripts/nix-mirror-probe -w -n 3 {{ probe_args }}
 
-deploy-nixos:
+[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_top', long='mirror-top')]
+deploy-nixos probe_mirrors="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
+    if [ "{{ probe_mirrors }}" = "true" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
+    fi
     if [ -n "${NIX_CONFIG:-}" ]; then
       sudo env "NIX_CONFIG=$NIX_CONFIG" nixos-rebuild switch --flake "$(pwd)#$(hostname)"
     else
       sudo nixos-rebuild switch --flake "$(pwd)#$(hostname)"
     fi
 
-deploy-home:
-    home-manager switch --flake "$(pwd)#$(id -un)@$(hostname)" -b bak
-
-deploy-both: deploy-nixos deploy-home
-
-deploy-darwin:
+[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_top', long='mirror-top')]
+deploy-home probe_mirrors="false" mirror_top="3":
     #!/usr/bin/env bash
     set -euo pipefail
+    if [ "{{ probe_mirrors }}" = "true" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -n "{{ mirror_top }}" --nix-config)"
+      export NIX_CONFIG
+    fi
+    home-manager switch --flake "$(pwd)#$(id -un)@$(hostname)" -b bak
+
+[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_top', long='mirror-top')]
+deploy-both probe_mirrors="false" mirror_top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ "{{ probe_mirrors }}" = "true" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
+      export NIX_CONFIG
+    fi
+    just deploy-nixos
+    just deploy-home
+
+[arg('probe_mirrors', long='probe-mirrors', value='true')]
+[arg('mirror_top', long='mirror-top')]
+deploy-darwin probe_mirrors="false" mirror_top="3":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ "{{ probe_mirrors }}" = "true" ]; then
+      NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n "{{ mirror_top }}" --nix-config)"
+    fi
     if [ -n "${NIX_CONFIG:-}" ]; then
       sudo env "NIX_CONFIG=$NIX_CONFIG" darwin-rebuild switch
     else
       sudo darwin-rebuild switch
     fi
-
-# 自动探测并更新镜像源后执行部署（target: nixos | home | both | darwin），额外参数透传给 nix-mirror-probe
-probe-deploy target *probe_args:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ target }}" in
-      nixos|both|darwin)
-        NIX_CONFIG="$(./scripts/nix-mirror-probe -w -n 3 {{ probe_args }} --nix-config)"
-        ;;
-      home)
-        NIX_CONFIG="$(./scripts/nix-mirror-probe -n 3 {{ probe_args }} --nix-config)"
-        ;;
-      *)
-        echo "probe-deploy: unknown target '{{ target }}' (expected: nixos, home, both, darwin)" >&2
-        exit 2
-        ;;
-    esac
-    export NIX_CONFIG
-    just "deploy-{{ target }}"
 
 check-nixpkgs-stable:
     #!/usr/bin/env bash
