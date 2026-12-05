@@ -47,6 +47,7 @@ let
         beautifulsoup4
         lxml
         feedparser
+        websockets
 
         # 文本 / 格式
         pyyaml

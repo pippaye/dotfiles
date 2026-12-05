@@ -48,6 +48,7 @@ in
           glow
           ast-grep
           gh
+          glab
         ]
         ++ lib.optionals isDaily [
           # Daily workstation / media & document tools (daily)
