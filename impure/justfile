@@ -3,5 +3,9 @@ mod firefox
 default:
     @just --justfile {{ source_file() }} --list
 
+# Deploy the native mpv Launchpad entry (macOS, requires brew install mpv).
+darwin-mpv:
+    bash "{{ source_directory() }}/darwin-mpv/deploy.sh"
+
 brew *args:
     brew bundle --file={{ source_directory() }}/brew/Brewfile {{ args }}

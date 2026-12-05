@@ -5,6 +5,7 @@ tap "chen08209/tap"
 # Brews
 brew "mas"
 brew "openssl@3"
+brew "mpv"
 
 # Casks
 cask "firefox"
@@ -28,4 +29,3 @@ cask "obs"
 cask "vlc"
 cask "microsoft-office"
 cask "kitty"
-tap "mpv"
