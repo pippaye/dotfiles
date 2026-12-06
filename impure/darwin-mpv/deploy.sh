@@ -35,18 +35,19 @@ fi
 STAGING_DIR="$(mktemp -d /Applications/.mpv-launcher.XXXXXX)"
 trap 'rm -rf "$STAGING_DIR"' EXIT
 STAGED_APP="$STAGING_DIR/mpv.app"
-osacompile -o "$STAGED_APP" "$SCRIPT_DIR/launcher.applescript"
 RESOURCES="$STAGED_APP/Contents/Resources"
+MACOS_DIR="$STAGED_APP/Contents/MacOS"
 PLIST="$STAGED_APP/Contents/Info.plist"
-cp "$SCRIPT_DIR/launch.sh" "$RESOURCES/launch.sh"
-chmod 755 "$RESOURCES/launch.sh"
+mkdir -p "$RESOURCES" "$MACOS_DIR"
+cp "$SCRIPT_DIR/Info.plist" "$PLIST"
+cp "$SCRIPT_DIR/launch.sh" "$MACOS_DIR/launch.sh"
+# Copy, not symlink: Cocoa must identify the executable as part of this app.
+cp -L "$BREW_PREFIX/bin/mpv" "$MACOS_DIR/mpv"
+chmod 755 "$MACOS_DIR/launch.sh" "$MACOS_DIR/mpv"
 printf '%s\n' "$BREW_PREFIX" > "$RESOURCES/brew-prefix"
 sips -s format icns "$ICON" --out "$RESOURCES/mpv.icns" >/dev/null
-"$PLIST_BUDDY" -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$PLIST"
-"$PLIST_BUDDY" -c 'Set :CFBundleName mpv' "$PLIST"
-"$PLIST_BUDDY" -c 'Set :CFBundleIconFile mpv.icns' "$PLIST"
-"$PLIST_BUDDY" -c 'Delete :CFBundleIconName' "$PLIST"
 plutil -lint "$PLIST"
+codesign --force --sign - "$MACOS_DIR/mpv"
 codesign --force --sign - "$STAGED_APP"
 codesign --verify "$STAGED_APP"
 
@@ -63,4 +64,4 @@ touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
 # Refresh Launchpad's icon cache; Dock restarts automatically.
 killall Dock 2>/dev/null || true
-printf 'Installed %s\nmpv: %s/bin/mpv\nLog: ~/Library/Logs/mpv-launcher/mpv.log\n' "$APP" "$BREW_PREFIX"
+printf 'Installed %s\nCopied mpv from: %s/bin/mpv\nRedeploy after Homebrew upgrades.\nLog: ~/Library/Logs/mpv-launcher/mpv.log\n' "$APP" "$BREW_PREFIX"
