@@ -50,6 +50,7 @@ in
           gh
           glab
           dust
+          comma
         ]
         ++ lib.optionals isDaily [
           # Daily workstation / media & document tools (daily)

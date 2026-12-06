@@ -19,7 +19,9 @@ function nsh {
 }
 
 function nr {
-  nix run nixpkgs#$@
+  local pkg=$1
+  shift
+  nix run "nixpkgs#$pkg" -- "$@"
 }
 
 function np {
