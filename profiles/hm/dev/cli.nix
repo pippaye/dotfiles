@@ -49,6 +49,7 @@ in
           ast-grep
           gh
           glab
+          dust
         ]
         ++ lib.optionals isDaily [
           # Daily workstation / media & document tools (daily)
