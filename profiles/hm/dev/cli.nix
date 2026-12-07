@@ -72,6 +72,7 @@ in
           mcp-nixos
           # Media downloaders
           yt-dlp
+          duckdb
         ];
 
       # Git & Delta
