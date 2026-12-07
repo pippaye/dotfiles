@@ -9,6 +9,7 @@ in
     "${hmProfiles}/dev"
     "${hmProfiles}/programs/kitty.nix"
     "${hmProfiles}/programs/mpv"
+    "${hmProfiles}/programs/zathura.nix"
     "${hmProfiles}/desktop"
     "${infra}/ssh"
   ];

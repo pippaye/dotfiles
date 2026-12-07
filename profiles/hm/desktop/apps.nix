@@ -41,14 +41,6 @@
 
   # Viewers
   programs.imv.enable = true;
-  programs.zathura = {
-    enable = true;
-    options = {
-      selection-clipboard = "clipboard";
-      synctex = true;
-      synctex-editor-command = "code --goto %{input}:%{line}";
-    };
-  };
 
   # Phone integration
   services.kdeconnect = {

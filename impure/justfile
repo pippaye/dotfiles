@@ -7,5 +7,18 @@ default:
 darwin-mpv:
     bash "{{ source_directory() }}/darwin-mpv/deploy.sh"
 
+# Link Homebrew zathura plugins into zathura's plugin directory (macOS).
+darwin-zathura:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="$(brew --prefix zathura)/lib/zathura"
+    mkdir -p "$d"
+    for n in cb djvu pdf-mupdf pdf-poppler ps; do
+      prefix="$(brew --prefix "zathura-$n" 2>/dev/null || true)"
+      if [[ -n "$prefix" && -f "$prefix/lib${n}.dylib" ]]; then
+        ln -sf "$prefix/lib${n}.dylib" "$d/"
+      fi
+    done
+
 brew *args:
     brew bundle --file={{ source_directory() }}/brew/Brewfile {{ args }}

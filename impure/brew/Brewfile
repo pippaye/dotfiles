@@ -1,11 +1,15 @@
 # Taps
 tap "AnInsomniacy/motrix-next"
 tap "chen08209/tap"
+tap "homebrew-zathura/zathura"
+
 
 # Brews
 brew "mas"
 brew "openssl@3"
 brew "mpv"
+brew "zathura", args: ["with-synctex"]
+brew "zathura-pdf-mupdf"
 
 # Casks
 cask "firefox"
