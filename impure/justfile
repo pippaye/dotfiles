@@ -7,7 +7,7 @@ default:
 darwin-mpv:
     bash "{{ source_directory() }}/darwin-mpv/deploy.sh"
 
-# Link Homebrew zathura plugins into zathura's plugin directory (macOS).
+# Link Homebrew zathura plugins and generate /Applications/Zathura.app (macOS).
 darwin-zathura:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -19,6 +19,7 @@ darwin-zathura:
         ln -sf "$prefix/lib${n}.dylib" "$d/"
       fi
     done
+    bash "$(brew --repo homebrew-zathura/zathura)/convert-into-app.sh"
 
 brew *args:
     brew bundle --file={{ source_directory() }}/brew/Brewfile {{ args }}
