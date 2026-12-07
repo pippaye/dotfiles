@@ -8,5 +8,6 @@ in
     "${osProfiles}/core"
     "${osProfiles}/core/nix-index.nix"
     "${osProfiles}/darwin"
+    "${osProfiles}/desktop/fonts.nix"
   ];
 }

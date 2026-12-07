@@ -1,8 +1,7 @@
 {
-  config,
   lib,
   pkgs,
-  inputs,
+  isLinux,
   ...
 }:
 {
@@ -22,6 +21,8 @@
       source-sans
       my-pkgs.fonts
     ];
+  }
+  // lib.optionalAttrs isLinux {
     enableDefaultPackages = false;
     fontconfig = {
       defaultFonts = {
