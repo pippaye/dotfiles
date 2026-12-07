@@ -20,6 +20,11 @@ darwin-zathura:
       fi
     done
     bash "$(brew --repo homebrew-zathura/zathura)/convert-into-app.sh"
+    if "/Applications/Zathura.app/Contents/MacOS/zathura" --help 2>&1 | grep -q -- '--no-titlebar'; then
+      mv -f "/Applications/Zathura.app/Contents/MacOS/zathura" "/Applications/Zathura.app/Contents/MacOS/zathura-bin"
+      printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/zathura-bin" --no-titlebar "$@"\n' > "/Applications/Zathura.app/Contents/MacOS/zathura"
+      chmod +x "/Applications/Zathura.app/Contents/MacOS/zathura"
+    fi
 
 brew *args:
     brew bundle --file={{ source_directory() }}/brew/Brewfile {{ args }}

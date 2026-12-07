@@ -8,7 +8,7 @@ tap "homebrew-zathura/zathura"
 brew "mas"
 brew "openssl@3"
 brew "mpv"
-brew "zathura", args: ["with-synctex"]
+brew "zathura", args: ["with-synctex", "with-no-titlebar"]
 brew "zathura-pdf-mupdf"
 
 # Casks
