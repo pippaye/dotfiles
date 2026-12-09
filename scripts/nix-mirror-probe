@@ -13,8 +13,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_NIX_FILE = REPO_ROOT / "profiles/os/core/nix.nix"
@@ -22,6 +22,7 @@ MARKER_BEGIN = "# BEGIN nix-mirror-probe"
 MARKER_END = "# END nix-mirror-probe"
 
 DEFAULT_MIRRORS: list[tuple[str, str]] = [
+    ("cernet", "https://mirrors.cernet.edu.cn/nix-channels/store"),
     ("ustc", "https://mirrors.ustc.edu.cn/nix-channels/store"),
     ("tuna", "https://mirrors.tuna.tsinghua.edu.cn/nix-channels/store"),
     ("bfsu", "https://mirrors.bfsu.edu.cn/nix-channels/store"),
@@ -56,7 +57,9 @@ class ProbeResult:
         return self.ok_count > 0
 
 
-def probe_once(url: str, timeout: float, ssl_ctx: ssl.SSLContext) -> tuple[bool, float, str | None]:
+def probe_once(
+    url: str, timeout: float, ssl_ctx: ssl.SSLContext
+) -> tuple[bool, float, str | None]:
     target = f"{url.rstrip('/')}/nix-cache-info"
     req = urllib.request.Request(
         target,
@@ -94,7 +97,9 @@ def probe_once(url: str, timeout: float, ssl_ctx: ssl.SSLContext) -> tuple[bool,
         return False, elapsed_ms, f"{type(e).__name__}: {e}"
 
 
-def probe_mirror(name: str, url: str, rounds: int, timeout: float, ssl_ctx: ssl.SSLContext) -> ProbeResult:
+def probe_mirror(
+    name: str, url: str, rounds: int, timeout: float, ssl_ctx: ssl.SSLContext
+) -> ProbeResult:
     latencies: list[float] = []
     last_error: str | None = None
     for _ in range(rounds):
@@ -179,7 +184,9 @@ def render_table(results: Sequence[ProbeResult], use_color: bool) -> str:
         elif r.last_error:
             tail = f"{r.url}  ({colorize(r.last_error, '33', use_color)})"
 
-        lines.append(f"{idx:<4}  {r.name:<15}  {avail_colored}  {avg_str:>8}  {min_str:>8}  {tail}")
+        lines.append(
+            f"{idx:<4}  {r.name:<15}  {avail_colored}  {avg_str:>8}  {min_str:>8}  {tail}"
+        )
     return "\n".join(lines)
 
 
@@ -200,7 +207,9 @@ def update_nix_file(nix_file: pathlib.Path, mirror_urls: Sequence[str]) -> bool:
 
     indent = match.group("indent")
     body_lines = [f'{indent}"{url}"' for url in mirror_urls]
-    replacement = "\n".join([f"{indent}{MARKER_BEGIN}", *body_lines, f"{indent}{MARKER_END}"])
+    replacement = "\n".join(
+        [f"{indent}{MARKER_BEGIN}", *body_lines, f"{indent}{MARKER_END}"]
+    )
     new_content = content[: match.start()] + replacement + content[match.end() :]
     if new_content == content:
         return False
@@ -279,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     fmt.add_argument(
         "--export",
         action="store_true",
-        help="输出 shell export 语句（可直接 eval \"$(nix-mirror-probe --export)\"）",
+        help='输出 shell export 语句（可直接 eval "$(nix-mirror-probe --export)"）',
     )
     fmt.add_argument(
         "--json",
@@ -325,12 +334,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.write:
         mirror_urls = [r.url for r in selected if r.name != "nixos-official"]
         if not mirror_urls:
-            print("nix-mirror-probe: no healthy non-official mirrors to write", file=sys.stderr)
+            print(
+                "nix-mirror-probe: no healthy non-official mirrors to write",
+                file=sys.stderr,
+            )
             return 1
         try:
             changed = update_nix_file(args.nix_file, mirror_urls)
         except Exception as e:  # noqa: BLE001
-            print(f"nix-mirror-probe: failed to update {args.nix_file}: {e}", file=sys.stderr)
+            print(
+                f"nix-mirror-probe: failed to update {args.nix_file}: {e}",
+                file=sys.stderr,
+            )
             return 1
         status_msg = "updated" if changed else "unchanged"
         print(
