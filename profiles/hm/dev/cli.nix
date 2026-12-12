@@ -73,6 +73,7 @@ in
           # Media downloaders
           yt-dlp
           duckdb
+          fastfetch
         ];
 
       # Git & Delta
