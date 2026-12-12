@@ -22,8 +22,8 @@
         time_format = "{:%H:%M}";
         date_format = "%e %b %Y";
         app_icon_source = "desktop";
-        # 继续用 NixOS 侧的 polkit-gnome agent（见 profiles/os/desktop/services.nix）
-        polkit_agent = false;
+        # 由 noctalia 自己提供 polkit 认证对话框（替代原来的 polkit-gnome agent）
+        polkit_agent = true;
       };
 
       # 配色交给 stylix 的 noctalia target（modules/noctalia/hm.nix 里会写

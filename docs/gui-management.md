@@ -34,7 +34,7 @@
 ### 1. 配置层：`profiles/hm/programs/`
 
 - 凡是**跨平台共享配置**的 GUI 应用，都从 Linux 专属的 `profiles/hm/desktop/` 抽离到 `profiles/hm/programs/`，由 `roles/hm/cat.nix`（Linux 桌面）和 `roles/hm/hermit.nix`（macOS）共同导入。
-- 仅限 Linux 桌面的组件（如 Waybar、Niri、Fuzzel、imv）继续留在 `profiles/hm/desktop/`。
+- 仅限 Linux 桌面的组件（如 Niri、noctalia、imv）继续留在 `profiles/hm/desktop/`。
 - 在 Home Manager 模块中，按模块能力二选一解耦二进制安装：
   - **模式 A（优先，HM 模块支持 `package = null`）**：
     ```nix

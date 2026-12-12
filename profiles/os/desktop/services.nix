@@ -17,12 +17,11 @@
     wireplumber.enable = true;
   };
 
-  # Bluetooth
+  # Bluetooth（配对被 noctalia 控制中心接管，不再需要 blueman applet）
   hardware.bluetooth = {
     enable = true;
     powerOnBoot = true;
   };
-  services.blueman.enable = true;
 
   # D-Bus & Keyring
   services.dbus.enable = true;
@@ -71,26 +70,11 @@
     };
   };
 
-  # Polkit
+  # Polkit（认证对话框由 noctalia 的 polkit agent 提供，见 profiles/hm/desktop/noctalia.nix）
   security.polkit.enable = true;
   environment.systemPackages = with pkgs; [
-    blueman
     polkit
-    polkit_gnome
   ];
-  systemd.user.services.polkit-gnome-authentication-agent-1 = {
-    description = "polkit-gnome-authentication-agent-1";
-    wantedBy = [ "graphical-session.target" ];
-    wants = [ "graphical-session.target" ];
-    after = [ "graphical-session.target" ];
-    serviceConfig = {
-      Type = "simple";
-      ExecStart = "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1";
-      Restart = "on-failure";
-      RestartSec = 1;
-      TimeoutStopSec = 10;
-    };
-  };
 
   # KDE Connect firewall ports
   networking.firewall = {

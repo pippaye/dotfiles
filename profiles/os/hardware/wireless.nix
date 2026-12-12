@@ -1,8 +1,5 @@
-{ pkgs, lib, ... }:
+{ lib, ... }:
 {
-  environment.systemPackages = with pkgs; [
-    wpa_supplicant_gui
-  ];
   networking.useDHCP = lib.mkDefault true;
   networking.wireless = {
     enable = true;
