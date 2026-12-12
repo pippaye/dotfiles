@@ -116,6 +116,12 @@ let
       "    'rule-set:mynet':"
     ]
     ++ lib.map (value: "      - ${value}") dnsMynetResolvers
+    ++
+      lib.concatMap
+        (domain: [ "    '${domain}':" ] ++ lib.map (value: "      - ${value}") dnsDirectResolvers)
+        [
+          "+.api-huacloud.com"
+        ]
     ++ [
       "  proxy-server-nameserver:"
     ]
@@ -132,9 +138,10 @@ let
 
   proxy-providers = [
     # "ikuuu"
-    "LEITING"
-    "MOJIE"
-    "AV1"
+    # "LEITING"
+    # "MOJIE"
+    # "AV1"
+    "flowercloud"
     # "fanyun"
     # "pokemon"
   ];
@@ -585,7 +592,7 @@ let
       {
         name = "load-balance";
         type = "load-balance";
-        use = [ "AV1" ];
+        use = [ "flowercloud" ];
       }
     ]
     proxy-groups-by-region
