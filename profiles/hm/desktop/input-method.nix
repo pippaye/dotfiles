@@ -50,8 +50,9 @@
       };
       addons = {
         classicui.globalSection = {
-          Theme = lib.mkForce "kwinblur-mellow-sakura-dark"; # FluentDark-solid/mellow-youlan-dark
-          DarkTheme = lib.mkForce "kwinblur-mellow-sakura-dark"; # FluentDark-solid/mellow-youlan-dark
+          # 注意: 上游已移除 kwinblur-* 变体（不再发布 KWin 模糊主题）
+          Theme = lib.mkForce "mellow-youlan-dark"; # FluentDark-solid/mellow-sakura-dark
+          DarkTheme = lib.mkForce "mellow-youlan-dark"; # FluentDark-solid/mellow-sakura-dark
           # UseDarkTheme = true; # 跟随系统浅色/深色设置
         };
         clipboard = {
