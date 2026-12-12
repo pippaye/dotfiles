@@ -40,9 +40,14 @@
           command = "${pkgs.tuigreet}/bin/tuigreet --time --asterisks --remember --remember-session --sessions ${config.services.displayManager.sessionData.desktops}/share/wayland-sessions";
           user = lib.mkIf (priUser != null) priUser;
         };
+      }
+      # initial_session 是以该用户身份直接启动「会话」实现自动登录的，必须给会话命令
+      # 本身（niri-session），不能给 greeter：tuigreet 拿不到 GREETD_SOCK 会立刻退出，
+      # greetd 随即回落到 default_session，表现就是「没有自动登录」。
+      // lib.optionalAttrs (priUser != null) {
         initial_session = {
-          command = "${pkgs.tuigreet}/bin/tuigreet --time --asterisks --remember --remember-session --sessions ${config.services.displayManager.sessionData.desktops}/share/wayland-sessions";
-          user = lib.mkIf (priUser != null) priUser;
+          command = "${config.programs.niri.package}/bin/niri-session";
+          user = priUser;
         };
       };
   };
