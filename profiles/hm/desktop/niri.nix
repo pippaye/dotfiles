@@ -260,8 +260,7 @@
     // Note that running niri as a session supports xdg-desktop-autostart,
     // which may be more convenient to use.
     // See the binds section below for more spawn examples.
-    // FIXME 解决waybar启动的竞争问题?
-    // spawn-at-startup "${pkgs.waybar}/bin/waybar"
+    // noctalia 由 home-manager 的 systemd user service 拉起，不需要 spawn-at-startup。
     // FIXME 移除了xwayland-satellite有影响吗?
     // spawn-at-startup "${pkgs.xwayland-satellite}/bin/xwayland-satellite"
     environment {
@@ -339,6 +338,19 @@
         clip-to-geometry true
     }
 
+    // noctalia 的图形设置窗口当浮窗用
+    window-rule {
+        match app-id="dev.noctalia.Noctalia"
+        open-floating true
+        default-column-width { fixed 1080; }
+        default-window-height { fixed 920; }
+    }
+
+    debug {
+        // 允许 noctalia 的通知 action / 窗口激活正常工作
+        honor-xdg-activation-with-invalid-serial
+    }
+
 
     hotkey-overlay {
         skip-at-startup
@@ -362,16 +374,16 @@
         // Suggested binds for running programs: terminal, app launcher, screen locker.
         Mod+Return { spawn "kitty"; }
         Mod+E { spawn "kitty" "yazi"; }
-        Mod+Space { spawn "fuzzel"; }
-        Mod+Backspace { spawn "sh" "-c" "swaylock && niri msg action power-off-monitors"; }
-        Mod+Delete { spawn "wlogout"; }
+        Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
+        Mod+Backspace { spawn-sh "noctalia msg session lock && niri msg action power-off-monitors"; }
+        Mod+Delete { spawn-sh "noctalia msg panel-toggle session"; }
         Mod+F1 { spawn "firefox"; }
         Mod+F2 { spawn "nautilus"; }
         Mod+F3 { spawn "kitty" "nvim"; }
-        Mod+F10 { spawn "toggle-swayidle"; }
-        Mod+F11 { spawn "toggle-waybar"; }
-        Mod+F12 { spawn "change-wallpaper"; }
-        Mod+N { spawn "swaync-client" "-t" "-sw"; }
+        Mod+F10 { spawn-sh "noctalia msg caffeine-toggle"; }
+        Mod+F11 { spawn-sh "noctalia msg bar-toggle"; }
+        Mod+F12 { spawn-sh "noctalia msg panel-toggle wallpaper"; }
+        Mod+N { spawn-sh "noctalia msg panel-toggle control-center notifications"; }
         Mod+Escape { toggle-overview; }
 
         // You can also use a shell. Do this if you need pipes, multiple commands, etc.

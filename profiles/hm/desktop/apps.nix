@@ -12,7 +12,11 @@
       wl-clipboard
       nautilus
       file-roller
-      wlogout
+      # 提供 `gio`（GLib 的 CLI）。Electron（Chromium platform_util_linux.cc）
+      # 和部分 GTK/Qt 应用删文件时是直接 fork `gio trash <path>`，PATH 里没有
+      # gio 就报 "Failed to move item to trash"。Obsidian 默认删除策略就是
+      # 系统回收站（app.json 无 trashOption 时按 "system" 处理），因此必须装它。
+      glib
 
       # Editors
       vscode
