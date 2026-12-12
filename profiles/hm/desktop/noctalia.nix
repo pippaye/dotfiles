@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   ...
 }:
@@ -15,6 +16,9 @@
 
     settings = {
       shell = {
+        # stylix 的 noctalia target 会把 font_family 设成 fonts.sansSerif（LXGW Neo XiHei），
+        # 这里覆盖成等宽字体；中文由 fontconfig fallback 到 LXGW/Noto CJK。
+        font_family = lib.mkForce "JetBrains Mono";
         time_format = "{:%H:%M}";
         date_format = "%e %b %Y";
         app_icon_source = "desktop";
