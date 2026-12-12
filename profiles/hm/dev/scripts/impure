@@ -94,6 +94,31 @@ def _libc(value: Any) -> str:
     return value
 
 
+def _recipe_overrides(
+    recipe_data: Mapping[str, Any], default_libc: str
+) -> dict[str, Any]:
+    """Recipe keys merged into a package-reference manifest entry."""
+    overrides: dict[str, Any] = {
+        "libc": recipe_data.get("libc", default_libc),
+        "asset_pattern": recipe_data.get("asset_pattern"),
+        "install_script": recipe_data.get("install_script"),
+        "uninstall_script": recipe_data.get("uninstall_script"),
+        "url": recipe_data.get("url"),
+        "manifest_url": recipe_data.get("manifest_url"),
+        "sha512": recipe_data.get("sha512"),
+    }
+    if "checksum" in recipe_data:
+        overrides["checksum"] = recipe_data["checksum"]
+    return overrides
+
+
+def _recipe_repo(repo: str | None, recipe_data: Mapping[str, Any]) -> str | None:
+    """Repo id for a package reference; url/manifest_url recipes need none."""
+    if repo is not None:
+        return repo
+    return recipe_data.get("repo")
+
+
 @dataclass(frozen=True)
 class PackageSpec:
     """Declarative description of one script-driven GitHub Release package."""
@@ -108,6 +133,12 @@ class PackageSpec:
     checksum_asset_pattern: str | None = None
     checksum_asset_suffix: str | None = None
     checksum_required: bool = False
+    # Non-GitHub sources: a literal (templated) asset URL, or a JSON "release
+    # manifest" endpoint that reports version/url/sha512 itself. Either one
+    # makes `repo` optional and skips the GitHub Releases lookup.
+    url: str | None = None
+    manifest_url: str | None = None
+    sha512: str | None = None
 
     def __post_init__(self) -> None:
         name = _package_name(self.name)
@@ -154,6 +185,14 @@ class PackageSpec:
             raise ConfigError(
                 "checksum.required requires checksum.asset_pattern or checksum.suffix"
             )
+        for field_name in ("url", "manifest_url", "sha512"):
+            field_value = getattr(self, field_name)
+            if field_value is not None:
+                object.__setattr__(self, field_name, _string(field_value, field_name))
+        if self.sha512 is not None:
+            if not re.fullmatch(r"[0-9a-fA-F]{128}", self.sha512):
+                raise ConfigError("sha512 must be 128 hexadecimal characters")
+            object.__setattr__(self, "sha512", self.sha512.lower())
 
     @classmethod
     def from_dict(
@@ -181,6 +220,9 @@ class PackageSpec:
             "version",
             "libc",
             "checksum",
+            "url",
+            "manifest_url",
+            "sha512",
         }
         unknown = sorted(set(value) - allowed)
         if unknown:
@@ -197,9 +239,19 @@ class PackageSpec:
         )
         if unknown_checksum:
             raise ConfigError("unknown checksum fields: " + ", ".join(unknown_checksum))
+        url = value.get("url")
+        manifest_url = value.get("manifest_url")
+        repo = value.get("repo")
+        if repo is None:
+            if url is None and manifest_url is None:
+                raise ConfigError(
+                    f"package {package_name!r} needs either repo or url/manifest_url"
+                )
+            # Stable synthetic id, kept so state records and spec round-trips work.
+            repo = f"url/{str(package_name)}"
         return cls(
             name=str(package_name),
-            repo=value.get("repo"),
+            repo=repo,
             asset_pattern=value.get("asset_pattern"),
             install_script=value.get("install_script"),
             uninstall_script=value.get("uninstall_script"),
@@ -208,6 +260,9 @@ class PackageSpec:
             checksum_asset_pattern=checksum.get("asset_pattern"),
             checksum_asset_suffix=checksum.get("suffix"),
             checksum_required=checksum.get("required", False),
+            url=url,
+            manifest_url=manifest_url,
+            sha512=value.get("sha512"),
         )
 
     def with_version(self, version: str) -> PackageSpec:
@@ -223,6 +278,12 @@ class PackageSpec:
             "version": self.version,
             "libc": self.libc,
         }
+        if self.url is not None:
+            result["url"] = self.url
+        if self.manifest_url is not None:
+            result["manifest_url"] = self.manifest_url
+        if self.sha512 is not None:
+            result["sha512"] = self.sha512
         checksum: dict[str, Any] = {}
         if self.checksum_asset_pattern:
             checksum["asset_pattern"] = self.checksum_asset_pattern
@@ -348,15 +409,10 @@ class Manifest:
                 recipe_data = recipes.get(name, {})
                 combined = {
                     "name": name,
-                    "repo": repo or recipe_data.get("repo", name),
+                    "repo": _recipe_repo(repo, recipe_data),
                     "version": version or recipe_data.get("version", "latest"),
-                    "libc": recipe_data.get("libc", cfg.libc),
-                    "asset_pattern": recipe_data.get("asset_pattern"),
-                    "install_script": recipe_data.get("install_script"),
-                    "uninstall_script": recipe_data.get("uninstall_script"),
+                    **_recipe_overrides(recipe_data, cfg.libc),
                 }
-                if "checksum" in recipe_data:
-                    combined["checksum"] = recipe_data["checksum"]
                 packages[name] = PackageSpec.from_dict(
                     combined, name=name, default_libc=cfg.libc
                 )
@@ -419,15 +475,10 @@ class Manifest:
                 recipe_data = recipes.get(name, {})
                 combined = {
                     "name": name,
-                    "repo": repo or recipe_data.get("repo", name),
+                    "repo": _recipe_repo(repo, recipe_data),
                     "version": version or recipe_data.get("version", "latest"),
-                    "libc": recipe_data.get("libc", manifest_libc),
-                    "asset_pattern": recipe_data.get("asset_pattern"),
-                    "install_script": recipe_data.get("install_script"),
-                    "uninstall_script": recipe_data.get("uninstall_script"),
+                    **_recipe_overrides(recipe_data, manifest_libc),
                 }
-                if "checksum" in recipe_data:
-                    combined["checksum"] = recipe_data["checksum"]
                 packages[name] = PackageSpec.from_dict(
                     combined, name=name, default_libc=manifest_libc
                 )
@@ -439,15 +490,10 @@ class Manifest:
                     recipe_data = recipes.get(str_key, {})
                     combined = {
                         "name": str_key,
-                        "repo": repo or (value if "/" in value else recipe_data.get("repo")),
+                        "repo": _recipe_repo(repo, recipe_data),
                         "version": version or recipe_data.get("version", "latest"),
-                        "libc": recipe_data.get("libc", manifest_libc),
-                        "asset_pattern": recipe_data.get("asset_pattern"),
-                        "install_script": recipe_data.get("install_script"),
-                        "uninstall_script": recipe_data.get("uninstall_script"),
+                        **_recipe_overrides(recipe_data, manifest_libc),
                     }
-                    if "checksum" in recipe_data:
-                        combined["checksum"] = recipe_data["checksum"]
                     packages[str_key] = PackageSpec.from_dict(
                         combined, name=str_key, default_libc=manifest_libc
                     )
@@ -615,6 +661,7 @@ class ReleaseAsset:
     url: str
     size: int | None = None
     digest: str | None = None
+    sha512: str | None = None
 
 
 @dataclass(frozen=True)
@@ -920,6 +967,34 @@ def expand_pattern(pattern: str, spec: PackageSpec, tag: str, host: Host) -> str
     return re.sub(r"\{([A-Za-z][A-Za-z0-9_]*)\}", substitute, pattern)
 
 
+def _source_values(spec: PackageSpec, tag: str, host: Host) -> dict[str, str]:
+    """Literal (non-regex) values used to expand url / manifest_url templates."""
+    return {
+        "name": spec.name,
+        "tag": tag,
+        "version": tag,
+        "os": host.os,
+        "arch": {"amd64": "amd64", "aarch64": "arm64"}.get(host.arch, host.arch),
+        "arch_unix": {"amd64": "x86_64", "aarch64": "aarch64"}.get(
+            host.arch, host.arch
+        ),
+        "libc": spec.libc,
+    }
+
+
+def expand_source(template: str, spec: PackageSpec, tag: str, host: Host) -> str:
+    """Expand {os}/{arch}/{arch_unix}/{libc}/{version}/{name} in a source URL."""
+    values = _source_values(spec, tag, host)
+
+    def substitute(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in values:
+            raise ConfigError(f"unknown source URL placeholder: {{{key}}}")
+        return values[key]
+
+    return re.sub(r"\{([A-Za-z][A-Za-z0-9_]*)\}", substitute, template)
+
+
 def _score_asset(name: str, host: Host, libc: str = "musl") -> int:
     name_lower = name.lower()
     if name_lower.endswith(
@@ -1060,6 +1135,12 @@ def select_asset(
     host = host or Host.current()
     if not release.assets:
         raise AssetError(f"release {release.repo}@{release.tag} has no assets")
+    if spec.asset_pattern is None and len(release.assets) == 1 and (
+        spec.url is not None or spec.manifest_url is not None
+    ):
+        # An explicit url/manifest_url source names exactly one asset per host.
+        _Log.info(f"selected asset: {release.assets[0].name}")
+        return release.assets[0]
     if spec.asset_pattern is not None:
         try:
             pattern = re.compile(
@@ -1110,19 +1191,40 @@ def select_asset(
     return best_candidates[0]
 
 
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
+def _file_hash(path: Path, algorithm: str = "sha256") -> str:
+    digest = hashlib.new(algorithm)
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def _asset_digest(asset: ReleaseAsset) -> str | None:
+def _file_sha256(path: Path) -> str:
+    return _file_hash(path, "sha256")
+
+
+_CHECKSUM_LENGTHS = {"sha256": 64, "sha512": 128}
+
+
+def _asset_checksum(asset: ReleaseAsset) -> tuple[str, str] | None:
+    """Return the (algorithm, hex digest) advertised for an asset, if any."""
+    if asset.sha512:
+        value = asset.sha512.strip().lower()
+        return ("sha512", value) if re.fullmatch(r"[0-9a-f]{128}", value) else None
     if not asset.digest:
         return None
-    match = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", asset.digest.strip())
-    return match.group(1).lower() if match else None
+    match = re.fullmatch(r"(sha256|sha512):([0-9a-fA-F]+)", asset.digest.strip())
+    if not match:
+        return None
+    algorithm, value = match.group(1), match.group(2).lower()
+    if len(value) != _CHECKSUM_LENGTHS[algorithm]:
+        return None
+    return (algorithm, value)
+
+
+def _asset_digest(asset: ReleaseAsset) -> str | None:
+    checksum = _asset_checksum(asset)
+    return f"{checksum[0]}:{checksum[1]}" if checksum else None
 
 
 def _checksum_text_value(text: str, asset_name: str) -> str | None:
@@ -1260,6 +1362,59 @@ class PackageManager:
         raw = record.get("spec") if isinstance(record, Mapping) else None
         return PackageSpec.from_dict(raw) if isinstance(raw, Mapping) else None
 
+    def _resolve_release(self, spec: PackageSpec) -> Release:
+        """Release metadata from GitHub Releases, or from url/manifest_url."""
+        if spec.url is None and spec.manifest_url is None:
+            return self.client.release(spec.repo, spec.version)
+
+        tag = spec.version
+        payload: Mapping[str, Any] = {}
+        if spec.manifest_url is not None:
+            source_url = expand_source(spec.manifest_url, spec, spec.version, self.host)
+            _Log.info(f"fetching source manifest for {spec.name}: {source_url}")
+            with self.client._request(source_url, "application/json") as response:
+                try:
+                    payload = json.load(response)
+                except json.JSONDecodeError as exc:
+                    raise ReleaseError(
+                        f"invalid source manifest for {spec.name}: {source_url}"
+                    ) from exc
+            if not isinstance(payload, Mapping):
+                raise ReleaseError(
+                    f"invalid source manifest for {spec.name}: {source_url}"
+                )
+            reported = payload.get("version")
+            if isinstance(reported, str) and reported.strip():
+                if spec.version.lower() == "latest":
+                    tag = reported.strip()
+                elif reported.strip() != spec.version:
+                    _Log.info(
+                        f"{spec.name}: using pinned {spec.version} "
+                        f"(upstream advertises {reported.strip()})"
+                    )
+
+        url = payload.get("url") if isinstance(payload.get("url"), str) else None
+        if spec.url is not None:
+            url = expand_source(spec.url, spec, tag, self.host)
+        if not url:
+            raise ReleaseError(f"no download URL resolved for {spec.name}")
+        if urllib.parse.urlparse(url).scheme not in {"http", "https"}:
+            raise ReleaseError(f"unsupported download URL for {spec.name}: {url}")
+
+        sha512 = spec.sha512
+        if sha512 is None and isinstance(payload.get("sha512"), str):
+            sha512 = payload["sha512"].strip().lower()
+        if sha512 is not None and not re.fullmatch(r"[0-9a-f]{128}", sha512):
+            raise ChecksumError(f"invalid sha512 checksum for {spec.name}")
+
+        asset_name = Path(urllib.parse.urlparse(url).path).name or spec.name
+        return Release(
+            repo=spec.repo,
+            tag=tag,
+            title=tag,
+            assets=(ReleaseAsset(name=asset_name, url=url, sha512=sha512),),
+        )
+
     def _current(
         self,
         record: Mapping[str, Any] | None,
@@ -1285,8 +1440,9 @@ class PackageManager:
         spec: PackageSpec,
         temporary_dir: Path,
     ) -> None:
-        digest = _asset_digest(asset)
-        expected = digest
+        advertised = _asset_checksum(asset)
+        algorithm = advertised[0] if advertised else "sha256"
+        expected = advertised[1] if advertised else None
         checksum_assets: list[ReleaseAsset] | None = None
         if spec.checksum_asset_pattern is not None:
             try:
@@ -1343,6 +1499,7 @@ class PackageManager:
                             f"checksum sources disagree for {asset.name}"
                         )
                     expected = found
+                    algorithm = "sha256"
         if expected is None:
             if spec.checksum_required:
                 raise ChecksumError(
@@ -1350,12 +1507,13 @@ class PackageManager:
                 )
             _Log.debug(f"no checksum verification requested for {asset.name}")
             return
-        actual = _file_sha256(downloaded)
+        actual = _file_hash(downloaded, algorithm)
         if actual != expected:
             raise ChecksumError(
-                f"SHA-256 mismatch for {asset.name}: expected {expected}, got {actual}"
+                f"{algorithm.upper()} mismatch for {asset.name}: "
+                f"expected {expected}, got {actual}"
             )
-        _Log.info(f"checksum verified: {actual}")
+        _Log.info(f"{algorithm} checksum verified: {actual}")
 
     def _run_script(
         self,
@@ -1422,7 +1580,7 @@ class PackageManager:
         with self._lock():
             state = self._read_state()
             old = state["packages"].get(spec.name)
-            release = self.client.release(spec.repo, spec.version)
+            release = self._resolve_release(spec)
             asset = select_asset(release, spec, self.host)
             if self._current(old, spec, release, asset) and not force:
                 return InstallResult(spec.name, release.tag, asset.name, False)
@@ -1531,7 +1689,7 @@ class PackageManager:
     def inspect(
         self, spec: PackageSpec
     ) -> tuple[Release, ReleaseAsset, dict[str, Any] | None]:
-        release = self.client.release(spec.repo, spec.version)
+        release = self._resolve_release(spec)
         asset = select_asset(release, spec, self.host)
         record = self.installed().get(spec.name)
         return release, asset, record if isinstance(record, dict) else None
@@ -1613,6 +1771,14 @@ Manifest TOML schema:
   asset_pattern = 'REGEX'             optional; heuristic auto-selection by default
   install_script = '''...'''          optional; auto-extracts binaries by default
   uninstall_script = '''...'''        optional; auto-removes binaries by default
+
+  Non-GitHub sources (repo then becomes optional and no GitHub call is made):
+  manifest_url = 'URL'                JSON endpoint reporting version/url/sha512
+  url = 'URL'                         direct (templated) asset URL
+  sha512 = 'HEX'                      expected SHA-512; overrides the endpoint
+
+  url and manifest_url expand {os}, {arch} (amd64/arm64), {arch_unix}
+  (x86_64/aarch64), {libc}, {version} and {name}.
 
   [packages."NAME".checksum]          optional SHA-256 checksum asset
   asset_pattern = 'REGEX'             checksum asset; at most one match
