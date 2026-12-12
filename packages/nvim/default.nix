@@ -136,6 +136,8 @@ nixvim.makeNixvimWithModule {
         ]
       );
 
+    version.enableNixpkgsReleaseCheck = false;
+
     performance.byteCompileLua.enable = true;
 
     # 不让 nvim 自带 wl-clipboard：SSH 下剪贴板走 OSC 52；Linux 桌面本机用桌面 profile 装进 PATH 的 wl-clipboard。

@@ -20,6 +20,7 @@
   };
 
   home.stateVersion = meta.stateVersion;
+  home.enableNixpkgsReleaseCheck = false;
   home.packages = with pkgs; [
     home-manager
   ];

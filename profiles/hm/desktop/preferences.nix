@@ -1,5 +1,4 @@
 {
-  config,
   inputs,
   pkgs,
   ...
@@ -105,8 +104,6 @@ in
   };
 
   # Theme (GTK / dconf / Stylix)
-  gtk.gtk4.theme = config.gtk.theme;
-
   dconf = {
     enable = true;
     settings = {

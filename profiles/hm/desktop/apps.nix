@@ -36,7 +36,7 @@
       obsidian
       pdfannots2json # for zotero integration plugin pdf utility
       xournalpp
-      zotero
+      # zotero # TODO: firefox-esr-140 EOL, marked insecure
     ]);
 
   # Viewers

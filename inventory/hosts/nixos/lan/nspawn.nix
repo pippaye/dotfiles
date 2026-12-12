@@ -5,10 +5,10 @@ let
 in
 {
   systemd.nspawn."${ctr0}" = {
-    networkConfig = {
+    settings.Network = {
       MACVLAN = "lan0:eth0";
     };
-    execConfig = {
+    settings.Exec = {
       Boot = true;
       PrivateUsers = false;
       Capability = "all";
@@ -19,7 +19,7 @@ in
       Hostname = "${ctr0}";
       ResolvConf = "bind-host";
     };
-    filesConfig = {
+    settings.Files = {
       Bind = [
         "/dev/nvidia0"
         "/dev/nvidiactl"
@@ -68,10 +68,10 @@ in
   };
 
   systemd.nspawn."${ctr1}" = {
-    networkConfig = {
+    settings.Network = {
       MACVLAN = "lan0:eth0";
     };
-    execConfig = {
+    settings.Exec = {
       Boot = true;
       PrivateUsers = false;
       Capability = "all";
@@ -81,7 +81,7 @@ in
       Hostname = "${ctr1}";
       ResolvConf = "bind-host";
     };
-    filesConfig = {
+    settings.Files = {
       BindReadOnly = [
         "/nix"
         "/run/current-system/sw"
