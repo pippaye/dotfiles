@@ -6,7 +6,7 @@
 }:
 
 {
-  system.stateVersion = "25.11";
+  # system.stateVersion = "25.11";
 
   services.openssh.enable = true;
 
