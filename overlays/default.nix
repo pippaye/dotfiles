@@ -17,8 +17,17 @@ in
     vscode = prev.vscode.override {
       commandLineArgs = electronArgs;
     };
+    # nixpkgs wrapper already adds wayland flags via NIXOS_OZONE_WL; only add IME
+    # flags here. Pin electron 43: electron 44/45 pass an undefined `details.frame`
+    # to Obsidian's app:// webRequest handler, crashing the main process with
+    # "Cannot read properties of undefined (reading 'origin')" (reproduced on 44/45,
+    # not on 43; upstream bug, remove pin once Obsidian guards `frame`).
     obsidian = prev.obsidian.override {
-      commandLineArgs = electronArgs;
+      electron = prev.electron_43;
+      commandLineArgs = [
+        "--enable-wayland-ime"
+        "--wayland-text-input-version=3"
+      ];
     };
     qq = prev.qq.override {
       commandLineArgs = electronArgs;
